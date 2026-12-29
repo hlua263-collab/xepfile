@@ -54,15 +54,26 @@ class Sheet {
   drawPending() { if (this.pending) { this.lines.push(this.pending); this.pending = null; } }
   bottom() { return this.m + this.boxes.reduce((a, q) => Math.max(a, q[3]), 0) * RES; }
 }
-function placeOne(s, u, [how, ks], order, lock) {
-  let best = null;
-  for (const k of lock ? [0] : ks) {
-    const t = u.stamp[k], p = s.find(t); if (!p) continue;
-    const c = how === 'bottom' ? [p[1] + t.h, p[0], k] : [p[1], p[0] + t.w, k];
-    if (!best || c[0] < best.c[0] || (c[0] === best.c[0] && (c[1] < best.c[1] || (c[1] === best.c[1] && k < best.k)))) best = { c, k, t, p };
+const ALL = [0, 1, 2, 3], PREF = [ALL, [0, 2], [1, 3]];
+const TT = new Map();                    // hình lật chéo, dùng khi xếp theo cột
+function flipStamp(t) {
+  let r = TT.get(t); if (r) return r; const g = new Uint8Array(t.w * t.h), rows = []; t.rows.forEach((q, j) => { for (let p = 0; p < q.length; p += 2) for (let i = q[p]; i < q[p + 1]; i++) g[i * t.h + j] = 1; });
+  for (let j = 0; j < t.w; j++) { const q = []; for (let i = 0, on = 0; i <= t.h; i++) { const v = i < t.h && g[j * t.h + i]; if (v && !on) { q.push(i); on = 1; } else if (!v && on) { q.push(i); on = 0; } } rows.push(q); }
+  r = { w: t.h, h: t.w, rows }; TT.set(t, r); return r;
+}
+/* thử các hướng ưu tiên trước, hết chỗ mới thử các hướng còn lại */
+function placeOne(s, u, [how, ks], order, lock, flip) {
+  for (const set of lock ? [[0]] : (u.pref || ks) === ALL ? [ALL] : [u.pref || ks, ALL]) {
+    let best = null;
+    for (const k of set) {
+      const t = flip ? flipStamp(u.stamp[k]) : u.stamp[k], p = s.find(t); if (!p) continue;
+      const a = how === 'bottom' ? p[1] + t.h : p[1], b = how === 'bottom' ? p[0] : p[0] + t.w;
+      if (!best || a < best.a || (a === best.a && (b < best.b || (b === best.b && k < best.k)))) best = { a, b, k, t, p };
+    }
+    if (!best) continue; const { k, t, p } = best, o = u.stamp[k], [cx, cy] = flip ? [p[1], p[0]] : p; s.put(t, p[0], p[1]);
+    s.items.push({ key: u.key, k, x: +(s.m + cx * RES - o.ox).toFixed(3), y: +(s.m + cy * RES - o.oy).toFixed(3), order }); return true;
   }
-  if (!best) return false; const { k, t, p } = best; s.put(t, p[0], p[1]);
-  s.items.push({ key: u.key, k, x: +(s.m + p[0] * RES - t.ox).toFixed(3), y: +(s.m + p[1] * RES - t.oy).toFixed(3), order }); return true;
+  return false;
 }
 function pack(orders, w, h, m, blocks, pol, rotate, one, band = 5, maxSheets = 99) {
   const sheets = [new Sheet(w, h, m, blocks)], group = orders.length > 1; let lost = 0;
@@ -74,7 +85,7 @@ function pack(orders, w, h, m, blocks, pol, rotate, one, band = 5, maxSheets = 9
         const [text, lw, lh] = orders[oi].label, t = rectStamp(Math.ceil((lw + 2) / RES), Math.ceil((lh + 2) / RES)), p = s.find(t);
         if (!p) { ok = false; left = todo; } else { s.put(t, p[0], p[1]); s.free.delete(t); tag = { text, x: m + p[0] * RES + 1, y: m + p[1] * RES + 1, w: lw, h: lh, order: oi }; }
       }
-      if (ok) { const dead = new Set(); for (const u of todo) if (dead.has(u) || !placeOne(s, u, pol, oi, !rotate)) { if (one) return [sheets, 1]; dead.add(u); left.push(u); } }
+      if (ok) { const dead = new Set(); for (const u of todo) if (dead.has(u.key) || !placeOne(s, u, pol, oi, !rotate)) { if (one) return [sheets, 1]; dead.add(u.key); left.push(u); } }
       if (s.items.length > n0) { s.drawPending(); if (tag) s.labels.push(tag); if (group) s.closeOrder(band); }
       else if (!had) { lost += left.length; sheets[sheets.length - 1] = new Sheet(w, h, m, blocks); break; }
       todo = left;
@@ -85,27 +96,56 @@ function pack(orders, w, h, m, blocks, pol, rotate, one, band = 5, maxSheets = 9
 }
 const SORTS = [u => Math.max(u.w, u.h), u => u.area, u => Math.min(u.w, u.h)];
 const sorted = (us, f) => [...us].sort((a, b) => f(b) - f(a) || b.area - a.area || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-const POL = [['bottom', [0, 1, 2, 3]], ['bottom', [0, 2]], ['bottom', [1, 3]], ['top', [0, 1, 2, 3]]];
-const plans = (rotate, units) => { const many = new Set(units.map(u => u.key)).size > 1; return (many ? SORTS : SORTS.slice(0, 1)).flatMap(f => (rotate ? POL : POL.slice(0, 1)).map(p => [f, p])); };
-function bestPack(orders, w, h, m, blocks, rotate, ms = 9000) {
-  const t0 = Date.now(); let best = null;
-  for (const [f, p] of plans(rotate, orders.flatMap(o => o.units))) {
-    const [s, lost] = pack(orders.map(o => ({ ...o, units: sorted(o.units, f) })), w, h, m, blocks, p, rotate), sc = [lost, s.length, s.length ? s[s.length - 1].bottom() : 0];
-    if (!best || sc[0] < best.sc[0] || (sc[0] === best.sc[0] && (sc[1] < best.sc[1] || (sc[1] === best.sc[1] && sc[2] < best.sc[2])))) best = { sc, s, lost };
-    if (Date.now() - t0 > ms) break;
+const POL = [['bottom', PREF[0]], ['bottom', PREF[1]], ['bottom', PREF[2]], ['top', PREF[0]]];
+const manyOf = (units) => new Set(units.map(u => u.key)).size, plans = (rotate, units) => (manyOf(units) > 1 ? SORTS : SORTS.slice(0, 1)).flatMap(f => (rotate ? POL : POL.slice(0, 1)).map(p => [f, p]));
+const rng = (s) => () => { s = s + 0x6d2b79f5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const tidy = () => { let n = 0; for (const m of NFP.values()) n += m.size; if (n > 5000) NFP = new Map(); };
+/* đổi ngẫu nhiên một chút: tráo thứ tự 2 hình hoặc đổi hướng ưu tiên của vài hình liền nhau */
+function nudge(us, rnd, many, rotate) {
+  const q = [...us], a = Math.floor(rnd() * q.length);
+  if (!rotate || (many && rnd() < .5)) { const b = Math.floor(rnd() * q.length); [q[a], q[b]] = [q[b], q[a]]; }
+  else { const n = 1 + Math.floor(rnd() * Math.min(8, q.length)), pref = PREF[Math.floor(rnd() * 3)]; for (let i = a; i < Math.min(q.length, a + n); i++) q[i] = { ...q[i], pref }; }
+  return q;
+}
+const FIND_MS = 9000, TIGHT_MS = 4000;     // thời gian tìm thêm tối đa
+function bestPack(orders, w, h, m, blocks, rotate, ms = 9000, tick = () => { }) {
+  const t0 = Date.now(), less = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]; let best = null, last = 0;
+  const run = (os, p) => { const t = Date.now(), [s, lost] = pack(os, w, h, m, blocks, p, rotate); last = Date.now() - t; return { sc: [lost, s.length, s.length ? s[s.length - 1].bottom() : 0], s, lost, os, p }; };
+  for (const [f, p] of plans(rotate, orders.flatMap(o => o.units))) { const r = run(orders.map(o => ({ ...o, units: sorted(o.units, f) })), p); if (!best || less(r.sc, best.sc) < 0) best = r; if (Date.now() - t0 > ms) break; }
+  const rnd = rng(11), many = orders.map(o => manyOf(o.units) > 1), can = orders.map((o, i) => i).filter(i => orders[i].units.length > 1 && (rotate || many[i])), t1 = Date.now(), lim = Math.min(TIGHT_MS, 100 * orders.reduce((a, o) => a + o.units.length, 0)); let cur = best;
+  while (can.length && !best.lost && Date.now() - t1 + last < lim) {
+    tidy(); tick((Date.now() - t1) / lim); const i = can[Math.floor(rnd() * can.length)], r = run(cur.os.map((o, j) => j === i ? { ...o, units: nudge(o.units, rnd, many[i], rotate) } : o), cur.p); if (less(r.sc, cur.sc) <= 0) cur = r; if (less(r.sc, best.sc) < 0) best = r;
   }
   return [best.s, best.lost];
 }
+/* xếp dãy hình vào đúng 1 tấm -> [diện tích không vừa, tấm]; dừng sớm khi vượt limit */
+function oneSheet(us, w, h, m, blocks, p, rotate, flip, limit = 1e15) {
+  const s = flip ? new Sheet(h, w, m, blocks.map(([x, y, a, b]) => [y, x, b, a])) : new Sheet(w, h, m, blocks), dead = new Set(); let lost = 0;
+  for (const u of us) if (dead.has(u.key) || !placeOne(s, u, p, 0, !rotate, flip)) { dead.add(u.key); lost += Math.max(u.area, .01); if (lost > limit) break; }
+  return [lost, s];
+}
+/* số bộ nhiều nhất vừa 1 tấm: dò nhanh, thử mọi kiểu hàng và cột, rồi tìm thêm bằng cách đổi dần */
 function maxSets(set, w, h, m, blocks, rotate, limit, tick = () => { }) {
-  const A = set.reduce((a, u) => a + u.area, 0), full = Math.max(1, Math.floor((w - 2 * m) * (h - 2 * m) / Math.max(A, 1))), cap = Math.min(limit, full), t0 = Date.now(); let best = 0, sheet = null; const P = plans(rotate, set);
-  P.forEach(([f, p], i) => {
-    if (best >= cap || (best && Date.now() - t0 > 15000)) return; let hi = cap + 1, first = true; tick(i / P.length);
-    while (hi - best > 1) {
-      const n = best && first ? best + 1 : first && cap === limit ? cap : (best + hi) >> 1; first = false;
-      const us = []; for (let q = 0; q < n; q++) us.push(...set); const [s, lost] = pack([{ units: sorted(us, f) }], w, h, m, blocks, p, rotate, true);
-      if (lost) { hi = n; } else { best = n; sheet = s[0]; }
+  const A = set.reduce((a, u) => a + u.area, 0), full = Math.max(1, Math.floor((w - 2 * m) * (h - 2 * m) / Math.max(A, 1))), cap = Math.min(limit, full), t0 = Date.now(), kinds = manyOf(set), many = kinds > 1; let best = 0, sheet = null, pool = [];
+  const seq = (n, f) => { const us = []; for (let q = 0; q < n; q++) us.push(...set); return sorted(us, f); }, fit = (n, [f, p, flip], lim) => oneSheet(seq(n, f), w, h, m, blocks, p, rotate, flip, lim);
+  { const P = [SORTS[0], POL[0], false]; let hi = cap + 1, n = cap === limit ? cap : (cap + 1) >> 1 || 1; while (hi - best > 1) { const [lost, s] = fit(n, P, 0); if (lost) hi = n; else { best = n; sheet = s; } n = (best + hi) >> 1; } }
+  const P = []; for (const f of many ? SORTS : SORTS.slice(0, 1)) for (const ks of rotate ? PREF : [ALL]) for (const how of ['bottom', 'top']) for (const flip of kinds <= 12 ? [false, true] : [false]) P.push([f, [how, ks], flip]);
+  for (const q of P) { if (best >= cap || (best && Date.now() - t0 > FIND_MS * .6)) break; tidy(); tick((Date.now() - t0) / FIND_MS); let r; while (best < cap && !(r = fit(best + 1, q))[0]) { best++; sheet = r[1]; pool = []; } if (r) pool.push([r[0], ...q]); }
+  if (rotate && set.length === 1 && best && best < Math.min(cap, 24)) {   // ít hình to: cụm ngang - cụm dọc - cụm ngang, thử lần lượt mọi cỡ cụm
+    let again = true; while (again && best < Math.min(cap, 24)) {
+      again = false; const n = best + 1;
+      q: for (let b = 1; b < n; b++) for (let a = 0; a + b <= n; a++) for (const first of [0, 1]) for (const how of ['bottom', 'top']) for (const flip of [false, true]) {
+        if (Date.now() - t0 > FIND_MS * .8) break q; tick((Date.now() - t0) / FIND_MS); const us = Array.from({ length: n }, (_, i) => ({ ...set[0], pref: PREF[1 + (first ^ (i >= a && i < a + b))] })), [lost, s] = oneSheet(us, w, h, m, blocks, [how, ALL], rotate, flip, 0);
+        if (!lost) { best = n; sheet = s; again = true; break q; }
+      }
     }
-  });
+  }
+  const rnd = rng(7);
+  while (best && best < cap && pool.length && (rotate || many) && Date.now() - t0 < FIND_MS) {
+    tidy(); pool.sort((a, b) => a[0] - b[0]); const [, f, p, flip] = pool[Math.floor(rnd() ** 2 * Math.min(6, pool.length))]; let us = seq(best + 1, f), [c, s] = fit(best + 1, [f, p, flip]), stay = 0;
+    while (c && stay < 40 && Date.now() - t0 < FIND_MS) { const q = nudge(us, rnd, many, rotate), [d, z] = oneSheet(q, w, h, m, blocks, p, rotate, flip, c); stay = d < c ? 0 : stay + 1; if (d <= c) { us = q; c = d; s = z; } tick((Date.now() - t0) / FIND_MS); }
+    if (!c) { best++; sheet = s; }
+  }
   return [best, sheet];
 }
 
