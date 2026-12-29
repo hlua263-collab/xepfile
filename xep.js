@@ -3,9 +3,9 @@
 const rectStamp = (w, h) => { const q = [0, w]; return { w, h, rows: Array(h).fill(q), ox: 0, oy: 0 }; };
 let NFP = new Map();
 /* vị trí tương đối làm t chạm st: theo hàng, các đoạn [từ, đến) lệch gốc (tw-1, th-1) */
-function nfp(st, t) {
-  let m = NFP.get(st); if (!m) NFP.set(st, m = new Map());
-  let r = m.get(t); if (r) return r;
+function nfp(st, t) { let m = NFP.get(st), r; if (!m) NFP.set(st, m = new Map()); if (!(r = m.get(t))) m.set(t, r = nfpOf(st, t)); return r; }
+function nfpOf(st, t) {
+  let r;
   const W = st.w + t.w, H = st.h + t.h - 1, D = new Int32Array(W * H), ox = t.w - 1, oy = t.h - 1;
   for (let i = 0; i < st.h; i++) {
     const A = st.rows[i]; if (!A.length) continue;
@@ -13,7 +13,7 @@ function nfp(st, t) {
   }
   r = [];
   for (let y = 0; y < H; y++) { const q = []; for (let x = 0, s = 0; x < W; x++) { const v = s; s += D[y * W + x]; if (!v && s) q.push(x); else if (v && !s) q.push(x); } r.push(q); }
-  m.set(t, r); return r;
+  return r;
 }
 class Free {                             // bản đồ bit các chỗ còn đặt được
   constructor(W, H, t) { this.t = t; this.c = W - t.w + 1; this.r = H - t.h + 1; this.y = 0; this.ok = this.c > 0 && this.r > 0; if (!this.ok) return; this.n = (this.c + 31) >> 5; this.b = new Uint32Array(this.n * this.r).fill(0xffffffff); const e = this.c & 31; if (e) for (let y = 0; y < this.r; y++) this.b[(y + 1) * this.n - 1] = (1 << e) - 1; }
@@ -28,6 +28,7 @@ class Free {                             // bản đồ bit các chỗ còn đ�
       }
     }
   }
+  at(x, y) { return this.ok && x >= 0 && y >= 0 && x < this.c && y < this.r && (this.b[y * this.n + (x >> 5)] >>> (x & 31) & 1) === 1; }
   find() { if (!this.ok) return null; for (; this.y < this.r; this.y++) { const o = this.y * this.n; for (let w = 0; w < this.n; w++) { const v = this.b[o + w]; if (v) return [w * 32 + 31 - Math.clz32(v & -v), this.y]; } } return null; }
 }
 class Sheet {
@@ -36,7 +37,8 @@ class Sheet {
     for (const [x, y, bw, bh] of blocks) { const a = Math.max(0, Math.floor((x - m) / RES)), b = Math.max(0, Math.floor((y - m) / RES)), c = Math.min(this.W, Math.ceil((x + bw - m) / RES)), d = Math.min(this.H, Math.ceil((y + bh - m) / RES)); if (c > a && d > b) this.solid.push([rectStamp(c - a, d - b), a, b]); }
     this.items = []; this.labels = []; this.lines = []; this.boxes = []; this.edge = new Int32Array(this.W); this.pending = null;
   }
-  find(t) { let f = this.free.get(t); if (!f) { f = new Free(this.W, this.H, t); for (const s of this.solid) f.block(...s); this.free.set(t, f); } return f.find(); }
+  map(t) { let f = this.free.get(t); if (!f) { f = new Free(this.W, this.H, t); for (const s of this.solid) f.block(...s); this.free.set(t, f); } return f; }
+  find(t) { return this.map(t).find(); }
   put(t, x, y) { const s = [t, x, y]; this.solid.push(s); this.boxes.push([x, y, x + t.w, y + t.h]); for (const f of this.free.values()) f.block(...s); }
   closeOrder(band) {                     // ranh giới dưới đơn vừa xếp: thẳng hoặc bậc thang
     if (!this.boxes.length) return; const W = this.W, bot = Math.max(...this.boxes.map(q => q[3])), B = Math.max(1, Math.round(band / RES)), em = this.edge.reduce((a, b) => Math.max(a, b), 0); let best = 0, cut = null;
@@ -54,27 +56,70 @@ class Sheet {
   drawPending() { if (this.pending) { this.lines.push(this.pending); this.pending = null; } }
   bottom() { return this.m + this.boxes.reduce((a, q) => Math.max(a, q[3]), 0) * RES; }
 }
-const ALL = [0, 1, 2, 3], PREF = [ALL, [0, 2], [1, 3]];
+const ALL = [0, 90, 180, 270], PREF = [ALL, [0, 180], [90, 270]];     // độ
+const stampOf = (u, a) => { a = ((a % 360) + 360) % 360; let t = u.T.get(a); if (!t) u.T.set(a, t = stampAt(u.outer, u.w, u.h, a)); return t; };
 const TT = new Map();                    // hình lật chéo, dùng khi xếp theo cột
 function flipStamp(t) {
   let r = TT.get(t); if (r) return r; const g = new Uint8Array(t.w * t.h), rows = []; t.rows.forEach((q, j) => { for (let p = 0; p < q.length; p += 2) for (let i = q[p]; i < q[p + 1]; i++) g[i * t.h + j] = 1; });
   for (let j = 0; j < t.w; j++) { const q = []; for (let i = 0, on = 0; i <= t.h; i++) { const v = i < t.h && g[j * t.h + i]; if (v && !on) { q.push(i); on = 1; } else if (!v && on) { q.push(i); on = 0; } } rows.push(q); }
   r = { w: t.h, h: t.w, rows }; TT.set(t, r); return r;
 }
+const grid = (u, a, flip) => flip ? flipStamp(stampOf(u, a)) : stampOf(u, a);
+function putAt(s, u, a, x, y, order, flip) {
+  const o = stampOf(u, a), [cx, cy] = flip ? [y, x] : [x, y]; s.put(grid(u, a, flip), x, y);
+  s.items.push({ key: u.key, k: (((a % 360) + 360) % 360) / 90, x: +(s.m + cx * RES - o.ox).toFixed(3), y: +(s.m + cy * RES - o.oy).toFixed(3), order });
+}
 /* thử các hướng ưu tiên trước, hết chỗ mới thử các hướng còn lại */
 function placeOne(s, u, [how, ks], order, lock, flip) {
   for (const set of lock ? [[0]] : (u.pref || ks) === ALL ? [ALL] : [u.pref || ks, ALL]) {
     let best = null;
     for (const k of set) {
-      const t = flip ? flipStamp(u.stamp[k]) : u.stamp[k], p = s.find(t); if (!p) continue;
+      const t = grid(u, k, flip), p = s.find(t); if (!p) continue;
       const a = how === 'bottom' ? p[1] + t.h : p[1], b = how === 'bottom' ? p[0] : p[0] + t.w;
-      if (!best || a < best.a || (a === best.a && (b < best.b || (b === best.b && k < best.k)))) best = { a, b, k, t, p };
+      if (!best || a < best.a || (a === best.a && (b < best.b || (b === best.b && k < best.k)))) best = { a, b, k, p };
     }
-    if (!best) continue; const { k, t, p } = best, o = u.stamp[k], [cx, cy] = flip ? [p[1], p[0]] : p; s.put(t, p[0], p[1]);
-    s.items.push({ key: u.key, k, x: +(s.m + cx * RES - o.ox).toFixed(3), y: +(s.m + cy * RES - o.oy).toFixed(3), order }); return true;
+    if (best) { putAt(s, u, best.k, ...best.p, order, flip); return true; }
   }
   return false;
 }
+/* ---- hàng lồng hàng cho hình cùng loại: cả hàng cùng hướng, hàng sau lật 180 độ và chui vào khe hàng trước ---- */
+function reach(st, t) {                  // với mỗi độ lệch ngang: phải xuống bao nhiêu ô thì t không còn chạm st
+  const N = nfpOf(st, t), top = new Int32Array(st.w + t.w).fill(-1e6), oy = t.h - 1; N.forEach((q, y) => { for (let i = 0; i < q.length; i += 2) top.fill(y + 1 - oy, q[i], q[i + 1]); });
+  const q = N[oy]; return { top, ox: t.w - 1, side: q.length ? q[q.length - 1] - (t.w - 1) : 1 };
+}
+const fold = (e, P) => { const f = new Int32Array(P).fill(-1e6); for (let i = 0; i < e.top.length; i++) { const s = (((i - e.ox) % P) + P) % P; if (e.top[i] > f[s]) f[s] = e.top[i]; } return f; };
+const lows = (f, n) => { const a = Array.from(f, (h, s) => [Math.max(0, h), s]).sort((p, q) => p[0] - q[0] || p[1] - q[1]), r = []; for (const q of a) { if (r.length >= n) break; if (!r.some(z => Math.abs(z[1] - q[1]) * RES < 1.5)) r.push(q); } if (!r.some(z => !z[1])) r.push([Math.max(0, f[0]), 0]); return r; };
+function lanesAt(u, a, W, H, flip, want, out) {
+  const A = grid(u, a, flip), B = grid(u, a + 180, flip); if (A.w > W || A.h > H || B.w > W || B.h > H) return;
+  const w = Math.max(A.w, B.w), h = Math.max(A.h, B.h), AA = reach(A, A), BB = reach(B, B), AB = reach(A, B), BA = reach(B, A), p0 = Math.max(1, AA.side, BB.side), Ps = new Set([p0]), n0 = Math.floor((W - w) / p0) + 1; if (n0 > 1) Ps.add(Math.floor((W - w) / (n0 - 1)));
+  for (let q = 1.05; q < 2.05; q += .05) if (n0 > 2 && p0 * q < W - w) Ps.add(Math.round(p0 * q));
+  for (const P of Ps) {
+    const fa = fold(AA, P), fb = fold(BB, P), f1 = fold(AB, P), f2 = fold(BA, P), one = lows(fa, 8), l1 = lows(f1, 10), l2 = lows(f2, 10), test = (seq) => {
+      for (const p of [0, P >> 1]) { let y = 0, n = 0, i = 0, x = p, low = 0; while (y + h <= H && n < want) { if (x <= W - w) n += Math.floor((W - w - x) / P) + 1; low = y + h; const [dy, dx] = seq[i++ % seq.length]; y += dy; x = (x + dx) % P; } if (n) out.push({ u, a, flip, P, p, seq, n: Math.min(n, want), low }); }
+    };
+    /* khoảng lặp D phải đủ để mọi hàng cách nhau 1, 2, 3... lượt đều không chạm */
+    const clear = (D, s, rules) => { for (let ok = false; !ok;) { ok = true; for (const [f, x0, y0] of rules) for (let j = 1; y0 + j * D < h; j++) { const v = Math.ceil((f[(x0 + j * s) % P] - y0) / j); if (v > D) { D = v; ok = false; } } } return D; };
+    for (const [y, x] of one) test([[clear(Math.max(1, y), x, [[fa, 0, 0]]), x, 0]]);
+    for (const [y1, x1] of l1) for (const [y2, x2] of l2) { const s = (x1 + x2) % P, D = clear(Math.max(1, y1 + y2), s, [[fa, 0, 0], [fb, 0, 0], [f1, x1, y1], [f2, P - x1, -y1]]); test([[y1, x1, 180], [D - y1, x2, 0]]); }
+  }
+  const good = (p, q) => q.n - p.n || p.low - q.low; out.sort(good); if (out.length > 60) out.length = 60;
+}
+/* thử mọi góc, trả về các cách tốt nhất */
+function lanes(u, W, H, rotate, want, ms, tick = () => { }) {
+  const t0 = Date.now(), all = [], seen = new Set(), go = (a) => { a = ((a % 180) + 180) % 180; if (seen.has(a)) return; seen.add(a); for (const flip of [false, true]) { const o = []; lanesAt(u, a, flip ? H : W, flip ? W : H, flip, want, o); all.push(...o.slice(0, 8)); } tick((Date.now() - t0) / ms); };
+  const rank = () => all.sort((p, q) => q.n - p.n || p.low / (p.flip ? W : H) - q.low / (q.flip ? W : H)); if (!rotate) return [];
+  for (const [from, step] of [[0, 90], [45, 90], [15, 15], [5, 5]]) for (let a = from; a < 180; a += step) { if (Date.now() - t0 > ms) break; go(a); }
+  for (const c of rank().slice(0, 12).map(c => c.a)) for (const d of [-2, -1, 1, 2]) { if (Date.now() - t0 > ms * 1.3) break; go(c + d); }
+  return rank();
+}
+/* dựng tấm thật theo cách đã chọn, bỏ chỗ vướng ô góc, rồi lấp nốt chỗ trống */
+function layLanes(c, w, h, m, blocks, want, gx, gy, fill = true) {
+  const { u, a, flip, P, seq } = c, s = blank(w, h, m, blocks, flip); let y = gy, x = c.p, i = 0, turnB = 0;
+  const A = grid(u, a, flip), B = grid(u, a + 180, flip), ww = Math.max(A.w, B.w), hh = Math.max(A.h, B.h);
+  while (y + hh <= s.H && s.items.length < want) { const t = turnB ? B : A, f = s.map(t); for (let q = x + gx; q + ww <= s.W && s.items.length < want; q += P) if (f.at(q, y)) putAt(s, u, a + turnB, q, y, 0, flip); const [dy, dx, b] = seq[i++ % seq.length]; y += dy; x = (x + dx) % P; turnB = b; }
+  if (fill) { const v = { ...u, pref: [a, a + 180] }; while (s.items.length < want && placeOne(s, v, ['bottom', ALL], 0, false, flip)); } return s;
+}
+const blank = (w, h, m, blocks, flip) => flip ? new Sheet(h, w, m, blocks.map(([x, y, a, b]) => [y, x, b, a])) : new Sheet(w, h, m, blocks);
 function pack(orders, w, h, m, blocks, pol, rotate, one, band = 5, maxSheets = 99) {
   const sheets = [new Sheet(w, h, m, blocks)], group = orders.length > 1; let lost = 0;
   for (let oi = 0; oi < orders.length; oi++) {
@@ -94,7 +139,7 @@ function pack(orders, w, h, m, blocks, pol, rotate, one, band = 5, maxSheets = 9
   }
   return [sheets.filter(s => s.items.length), lost];
 }
-const SORTS = [u => Math.max(u.w, u.h), u => u.area, u => Math.min(u.w, u.h)];
+const SORTS = [u => Math.max(u.w, u.h), u => u.area, u => Math.min(u.w, u.h)];     // hình cùng loại luôn đứng liền nhau
 const sorted = (us, f) => [...us].sort((a, b) => f(b) - f(a) || b.area - a.area || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 const POL = [['bottom', PREF[0]], ['bottom', PREF[1]], ['bottom', PREF[2]], ['top', PREF[0]]];
 const manyOf = (units) => new Set(units.map(u => u.key)).size, plans = (rotate, units) => (manyOf(units) > 1 ? SORTS : SORTS.slice(0, 1)).flatMap(f => (rotate ? POL : POL.slice(0, 1)).map(p => [f, p]));
@@ -102,48 +147,86 @@ const rng = (s) => () => { s = s + 0x6d2b79f5 | 0; let t = Math.imul(s ^ s >>> 1
 const tidy = () => { let n = 0; for (const m of NFP.values()) n += m.size; if (n > 5000) NFP = new Map(); };
 /* đổi ngẫu nhiên một chút: tráo thứ tự 2 hình hoặc đổi hướng ưu tiên của vài hình liền nhau */
 function nudge(us, rnd, many, rotate) {
-  const q = [...us], a = Math.floor(rnd() * q.length);
+  const q = [...us], own = us.find(u => u.own)?.own, a = Math.floor(rnd() * q.length);
   if (!rotate || (many && rnd() < .5)) { const b = Math.floor(rnd() * q.length); [q[a], q[b]] = [q[b], q[a]]; }
-  else { const n = 1 + Math.floor(rnd() * Math.min(8, q.length)), pref = PREF[Math.floor(rnd() * 3)]; for (let i = a; i < Math.min(q.length, a + n); i++) q[i] = { ...q[i], pref }; }
+  else { const n = 1 + Math.floor(rnd() * Math.min(8, q.length)), z = Math.floor(rnd() * (own ? 5 : 3)); for (let i = a; i < Math.min(q.length, a + n); i++) q[i] = { ...q[i], pref: PREF[z] || q[i].own || ALL }; }
   return q;
 }
-const FIND_MS = 9000, TIGHT_MS = 4000;     // thời gian tìm thêm tối đa
+const FIND_MS = 12000, TIGHT_MS = 7000;     // thời gian tìm thêm tối đa
+/* góc hợp nhất của từng loại hình -> u.own */
+function ownAngles(units, w, h, m, rotate, ms) {
+  const K = [...new Map(units.map(u => [u.key, u])).values()], own = new Map(); if (!rotate || K.length > 40) return own; const W = Math.floor((w - 2 * m) / RES), H = Math.floor((h - 2 * m) / RES);
+  for (const u of K) { const c = lanes(u, W, H, true, 1e9, ms / K.length)[0]; if (c) own.set(u.key, { c, ang: [c.a, c.a + 180] }); } return own;
+}
+const withOwn = (us, own, use) => own.size ? us.map(u => own.has(u.key) ? { ...u, own: own.get(u.key).ang, ...(use ? { pref: own.get(u.key).ang } : {}) } : u) : us;
+/* nhiều loại hình: mỗi loại xếp thành các hàng lồng nhau, hết loại này tới loại kia, hình lẻ lấp vào chỗ trống */
+function layKinds(us, own, w, h, m, blocks) {
+  const s = blank(w, h, m, blocks, false), K = new Map(); let y0 = 0, lost = 0, bot = 0; for (const u of us) K.has(u.key) ? K.get(u.key).n++ : K.set(u.key, { u, n: 1 }); const rest = [];
+  for (const { u, n } of K.values()) {
+    const o = own.get(u.key)?.c; let left = n; if (o && !o.flip) {
+      const { a, P, seq } = o, st = [stampOf(u, a), stampOf(u, a + 180)], ww = Math.max(st[0].w, st[1].w); let x = o.p, i = 0, b = 0, y = y0;
+      for (; ;) {
+        const t = st[b ? 1 : 0], f = s.map(t), xs = []; for (let q = x; q + ww <= s.W; q += P) xs.push(q); if (!xs.length || xs.length > left) break;
+        while (y + t.h <= s.H && !xs.every(q => f.at(q, y))) y++; if (y + t.h > s.H) break; for (const q of xs) putAt(s, u, a + b, q, y, 0, false); left -= xs.length; bot = Math.max(bot, y + t.h); y0 = y; const [, dx, z] = seq[i++ % seq.length]; x = (x + dx) % P; b = z;
+      }
+    }
+    for (let q = 0; q < left; q++) rest.push({ ...u, pref: own.get(u.key)?.ang });
+  }
+  const dead = new Set(); for (const u of sorted(rest, SORTS[0])) if (dead.has(u.key) || !placeOne(s, u, ['bottom', ALL], 0, false, false)) { dead.add(u.key); lost += Math.max(u.area, .01); } return [lost, s];
+}
 function bestPack(orders, w, h, m, blocks, rotate, ms = 9000, tick = () => { }) {
   const t0 = Date.now(), less = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]; let best = null, last = 0;
+  const U = orders.flatMap(o => o.units), own = ownAngles(U, w, h, m, rotate, Math.min(3000, 60 * U.length)); if (own.size) orders = orders.map(o => ({ ...o, units: withOwn(o.units, own) }));
   const run = (os, p) => { const t = Date.now(), [s, lost] = pack(os, w, h, m, blocks, p, rotate); last = Date.now() - t; return { sc: [lost, s.length, s.length ? s[s.length - 1].bottom() : 0], s, lost, os, p }; };
   for (const [f, p] of plans(rotate, orders.flatMap(o => o.units))) { const r = run(orders.map(o => ({ ...o, units: sorted(o.units, f) })), p); if (!best || less(r.sc, best.sc) < 0) best = r; if (Date.now() - t0 > ms) break; }
+  if (own.size) for (const f of SORTS) for (const how of ['bottom', 'top']) { if (Date.now() - t0 > ms) break; const r = run(orders.map(o => ({ ...o, units: withOwn(sorted(o.units, f), own, true) })), [how, ALL]); if (less(r.sc, best.sc) < 0) best = r; }
   const rnd = rng(11), many = orders.map(o => manyOf(o.units) > 1), can = orders.map((o, i) => i).filter(i => orders[i].units.length > 1 && (rotate || many[i])), t1 = Date.now(), lim = Math.min(TIGHT_MS, 100 * orders.reduce((a, o) => a + o.units.length, 0)); let cur = best;
   while (can.length && !best.lost && Date.now() - t1 + last < lim) {
     tidy(); tick((Date.now() - t1) / lim); const i = can[Math.floor(rnd() * can.length)], r = run(cur.os.map((o, j) => j === i ? { ...o, units: nudge(o.units, rnd, many[i], rotate) } : o), cur.p); if (less(r.sc, cur.sc) <= 0) cur = r; if (less(r.sc, best.sc) < 0) best = r;
+  }
+  if (orders.length === 1 && !orders[0].label && own.size > 1 && !best.lost && best.s.length === 1) for (const f of SORTS) { const [lost, s] = layKinds(sorted(orders[0].units, f), own, w, h, m, blocks); if (!lost && s.bottom() < best.sc[2]) best = { ...best, s: [s], sc: [0, 1, s.bottom()] }; }
+  if (orders.length === 1 && !orders[0].label && own.size === 1 && !best.lost && best.s.length === 1) {     // 1 loại hình: thử hàng lồng hàng cho ngắn nhất
+    const u = U[0], n = U.length; for (const c of lanes(u, Math.floor((w - 2 * m) / RES), Math.floor((h - 2 * m) / RES), true, n, 1500).filter(c => !c.flip && c.n >= n).slice(0, 8)) for (const gy of [0, 2]) { const s = layLanes(c, w, h, m, blocks, n, 0, gy); if (s.items.length === n && s.bottom() < best.sc[2]) best = { ...best, s: [s], sc: [0, 1, s.bottom()] }; }
   }
   return [best.s, best.lost];
 }
 /* xếp dãy hình vào đúng 1 tấm -> [diện tích không vừa, tấm]; dừng sớm khi vượt limit */
 function oneSheet(us, w, h, m, blocks, p, rotate, flip, limit = 1e15) {
-  const s = flip ? new Sheet(h, w, m, blocks.map(([x, y, a, b]) => [y, x, b, a])) : new Sheet(w, h, m, blocks), dead = new Set(); let lost = 0;
+  const s = blank(w, h, m, blocks, flip), dead = new Set(); let lost = 0;
   for (const u of us) if (dead.has(u.key) || !placeOne(s, u, p, 0, !rotate, flip)) { dead.add(u.key); lost += Math.max(u.area, .01); if (lost > limit) break; }
   return [lost, s];
 }
 /* số bộ nhiều nhất vừa 1 tấm: dò nhanh, thử mọi kiểu hàng và cột, rồi tìm thêm bằng cách đổi dần */
 function maxSets(set, w, h, m, blocks, rotate, limit, tick = () => { }) {
   const A = set.reduce((a, u) => a + u.area, 0), full = Math.max(1, Math.floor((w - 2 * m) * (h - 2 * m) / Math.max(A, 1))), cap = Math.min(limit, full), t0 = Date.now(), kinds = manyOf(set), many = kinds > 1; let best = 0, sheet = null, pool = [];
-  const seq = (n, f) => { const us = []; for (let q = 0; q < n; q++) us.push(...set); return sorted(us, f); }, fit = (n, [f, p, flip], lim) => oneSheet(seq(n, f), w, h, m, blocks, p, rotate, flip, lim);
+  const seq = (n, f) => { const us = []; for (let q = 0; q < n; q++) us.push(...set); return sorted(us, f); }, fit = (n, [f, p, flip], lim) => oneSheet(p[1] ? seq(n, f) : withOwn(seq(n, f), own, true), w, h, m, blocks, p[1] ? p : [p[0], ALL], rotate, flip, lim);
   { const P = [SORTS[0], POL[0], false]; let hi = cap + 1, n = cap === limit ? cap : (cap + 1) >> 1 || 1; while (hi - best > 1) { const [lost, s] = fit(n, P, 0); if (lost) hi = n; else { best = n; sheet = s; } n = (best + hi) >> 1; } }
+  let own = new Map(); if (best && best < cap && rotate) {
+    const W = Math.floor((w - 2 * m) / RES), H = Math.floor((h - 2 * m) / RES);
+    if (kinds === 1) {
+      const u = set[0], q = set.length, C = lanes(u, W, H, true, cap * q, FIND_MS * .35, v => tick(v * .35)); if (C[0]) own.set(u.key, { c: C[0], ang: [C[0].a, C[0].a + 180] }); let tried = 0;
+      for (const c of C) { if (best >= cap || tried++ > 40 || Date.now() - t0 > FIND_MS * .6 || c.n < best * q * .93) break; const X = (c.flip ? H : W), Y = (c.flip ? W : H) - c.low; tidy(); for (const gy of new Set([0, Math.max(0, Y >> 1), Math.max(0, Y)])) for (const gx of [0, 12]) { if (gx + 1 > X) continue; const s = layLanes(c, w, h, m, blocks, cap * q, gx, gy), n = Math.floor(s.items.length / q); if (n > best) { best = Math.min(n, cap); s.items.length = best * q; sheet = s; own.set(u.key, { c, ang: [c.a, c.a + 180] }); } } }
+    } else {
+      own = ownAngles(set, w, h, m, true, FIND_MS * .25); let r; for (const f of SORTS) while (best < cap && !(r = layKinds(seq(best + 1, f), own, w, h, m, blocks))[0]) { best++; sheet = r[1]; }
+    }
+    set = withOwn(set, own);
+  }
   const P = []; for (const f of many ? SORTS : SORTS.slice(0, 1)) for (const ks of rotate ? PREF : [ALL]) for (const how of ['bottom', 'top']) for (const flip of kinds <= 12 ? [false, true] : [false]) P.push([f, [how, ks], flip]);
-  for (const q of P) { if (best >= cap || (best && Date.now() - t0 > FIND_MS * .6)) break; tidy(); tick((Date.now() - t0) / FIND_MS); let r; while (best < cap && !(r = fit(best + 1, q))[0]) { best++; sheet = r[1]; pool = []; } if (r) pool.push([r[0], ...q]); }
+  if (own.size) for (const f of many ? SORTS : SORTS.slice(0, 1)) for (const how of ['bottom', 'top']) for (const flip of kinds <= 12 ? [false, true] : [false]) P.unshift([f, [how, 0], flip]);
+  for (const q of P) { if (best >= cap || (best && Date.now() - t0 > FIND_MS * .75)) break; tidy(); tick((Date.now() - t0) / FIND_MS); let r; while (best < cap && !(r = fit(best + 1, q))[0]) { best++; sheet = r[1]; pool = []; } if (r) pool.push([r[0], ...q]); }
   if (rotate && set.length === 1 && best && best < Math.min(cap, 24)) {   // ít hình to: cụm ngang - cụm dọc - cụm ngang, thử lần lượt mọi cỡ cụm
     let again = true; while (again && best < Math.min(cap, 24)) {
       again = false; const n = best + 1;
       q: for (let b = 1; b < n; b++) for (let a = 0; a + b <= n; a++) for (const first of [0, 1]) for (const how of ['bottom', 'top']) for (const flip of [false, true]) {
-        if (Date.now() - t0 > FIND_MS * .8) break q; tick((Date.now() - t0) / FIND_MS); const us = Array.from({ length: n }, (_, i) => ({ ...set[0], pref: PREF[1 + (first ^ (i >= a && i < a + b))] })), [lost, s] = oneSheet(us, w, h, m, blocks, [how, ALL], rotate, flip, 0);
+        if (Date.now() - t0 > FIND_MS * .85) break q; tick((Date.now() - t0) / FIND_MS); const us = Array.from({ length: n }, (_, i) => ({ ...set[0], pref: PREF[1 + (first ^ (i >= a && i < a + b))] })), [lost, s] = oneSheet(us, w, h, m, blocks, [how, ALL], rotate, flip, 0);
         if (!lost) { best = n; sheet = s; again = true; break q; }
       }
     }
   }
   const rnd = rng(7);
   while (best && best < cap && pool.length && (rotate || many) && Date.now() - t0 < FIND_MS) {
-    tidy(); pool.sort((a, b) => a[0] - b[0]); const [, f, p, flip] = pool[Math.floor(rnd() ** 2 * Math.min(6, pool.length))]; let us = seq(best + 1, f), [c, s] = fit(best + 1, [f, p, flip]), stay = 0;
-    while (c && stay < 40 && Date.now() - t0 < FIND_MS) { const q = nudge(us, rnd, many, rotate), [d, z] = oneSheet(q, w, h, m, blocks, p, rotate, flip, c); stay = d < c ? 0 : stay + 1; if (d <= c) { us = q; c = d; s = z; } tick((Date.now() - t0) / FIND_MS); }
+    tidy(); pool.sort((a, b) => a[0] - b[0]); const [, f, p, flip] = pool[Math.floor(rnd() ** 2 * Math.min(6, pool.length))]; let us = p[1] ? seq(best + 1, f) : withOwn(seq(best + 1, f), own, true), [c, s] = fit(best + 1, [f, p, flip]), stay = 0; const pp = p[1] ? p : [p[0], ALL];
+    while (c && stay < 40 && Date.now() - t0 < FIND_MS) { const q = nudge(us, rnd, many, rotate), [d, z] = oneSheet(q, w, h, m, blocks, pp, rotate, flip, c); stay = d < c ? 0 : stay + 1; if (d <= c) { us = q; c = d; s = z; } tick((Date.now() - t0) / FIND_MS); }
     if (!c) { best++; sheet = s; }
   }
   return [best, sheet];

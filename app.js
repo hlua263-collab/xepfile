@@ -1,10 +1,10 @@
 'use strict';
 const $=i=>document.getElementById(i),el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
 const NUM={gap_mm:'Khe giữa 2 nét cắt',print_gap_mm:'Khe giữa 2 vùng in',margin_mm:'Lề khổ',smooth_mm:'Làm mượt nét cắt',join_mm:'Nối mảnh rời cách nhau dưới',min_hole_mm:'Lỗ nhỏ nhất được cắt'};
-const V='6',M={"ply_trang": {"name": "Plywood 3mm phủ trắng", "file": "ply phu trang", "w": 1180, "h": 790, "white": false, "mirror": false}, "ply_thuong": {"name": "Plywood 3mm thường", "file": "go thuong 3", "w": 1180, "h": 790, "white": true, "mirror": false}, "basswood": {"name": "Basswood", "file": "bw 3", "w": 890, "h": 890, "white": true, "mirror": false}, "mica": {"name": "Mica", "file": "mica 3", "w": 1180, "h": 790, "white": true, "mirror": true}},DEF={"gap_mm": 2.0, "print_gap_mm": 1.0, "margin_mm": 5.0, "smooth_mm": 0.4, "join_mm": 0.0, "min_hole_mm": 4.0, "rotate": true, "trim": true, "tif_lzw": false, "offsets": {"ply_trang": -2.0, "ply_thuong": -1.0, "basswood": -1.0, "mica": 1.0}, "download": false};
+const V='7',M={"ply_trang": {"name": "Plywood 3mm phủ trắng", "file": "ply phu trang", "w": 1180, "h": 790, "white": false, "mirror": false}, "ply_thuong": {"name": "Plywood 3mm thường", "file": "go thuong 3", "w": 1180, "h": 790, "white": true, "mirror": false}, "basswood": {"name": "Basswood", "file": "bw 3", "w": 890, "h": 890, "white": true, "mirror": false}, "mica": {"name": "Mica", "file": "mica 3", "w": 1180, "h": 790, "white": true, "mirror": true}},DEF={"gap_mm": 1.0, "print_gap_mm": 1.0, "margin_mm": 5.0, "smooth_mm": 0.4, "join_mm": 0.0, "min_hole_mm": 4.0, "rotate": true, "trim": true, "tif_lzw": false, "offsets": {"ply_trang": -2.0, "ply_thuong": -1.0, "basswood": -1.0, "mica": 1.0}, "download": false};
 let S=structuredClone(DEF),L=null,cur=0,sel=-1,undo=[],busy=false,Z=1,ox=0,oy=0,seq=0;
 let U={mode:'bulk',mat:'ply_trang',kho:{},bulk:[],orders:[{code:'',items:[]}],act:0,by:'sets',count:1};
-try{U={...U,...JSON.parse(localStorage.xepfile||'{}')};const s=JSON.parse(localStorage.xepfile_set||'{}');S={...S,...s,offsets:{...S.offsets,...s.offsets}}}catch{}
+try{U={...U,...JSON.parse(localStorage.xepfile||'{}')};const s=JSON.parse(localStorage.xepfile_set||'{}');if(!s.khe1&&s.gap_mm==2)s.gap_mm=1;s.khe1=1;S={...S,...s,offsets:{...S.offsets,...s.offsets}}}catch{}
 const keep=()=>{try{localStorage.xepfile=JSON.stringify(U)}catch{}};
 /* ---- luồng xử lý nền ---- */
 const wk=new Worker('may.js?v='+V),wait=new Map;let wn=0;
@@ -92,12 +92,13 @@ function info(){const s=L?.sheets[cur];$('empty').hidden=!!L;$('lm').hidden=!L||
  $('sheets').replaceChildren(...L.sheets.map((q,i)=>{const b=el('button',{className:(i==cur?'on ':'')+(q.bad.length?'bad':''),textContent:`Tấm ${i+1}`+(q.copies>1?` × ${q.copies}`:'')});b.onclick=()=>{cur=i;sel=-1;fit();info()};return b}));
  $('stat').textContent=`${s.items.length} hình · ${fmt(L.w)} × ${fmt(s.h)} mm · phủ ${fmt(s.cover)}%`+(s.gap!=null?` · khe nhỏ nhất ${fmt(s.gap)} mm`:'');if(s.bad.length)say('Có hình chạm nhau, đè ô góc hoặc ra ngoài khổ (viền đỏ). Kéo ra rồi mới xuất được.',1)}
 function fit(){if(!L)return;const r=$('stage').getBoundingClientRect(),s=L.sheets[cur];Z=Math.min((r.width-50)/L.w,(r.height-50)/s.h);ox=(r.width-L.w*Z)/2;oy=(r.height-s.h*Z)/2;draw()}
-const bx=p=>{const i=L.items[p.key];return p.k%2?[i.h,i.w]:[i.w,i.h]};
+const tn=p=>{const i=L.items[p.key],a=p.k*Math.PI/2,c=Math.cos(a),s=Math.sin(a),M=Math.max;return{a,c,s,tx:M(0,-c*i.w)+M(0,s*i.h),ty:M(0,-s*i.w)+M(0,-c*i.h),w:Math.abs(c)*i.w+Math.abs(s)*i.h,h:Math.abs(s)*i.w+Math.abs(c)*i.h}},bx=p=>{const t=tn(p);return[t.w,t.h]};
+const hit=(p,x,y)=>{const t=tn(p),i=L.items[p.key],u=x-p.x-t.tx,v=y-p.y-t.ty;if(!i.O){i.O=new Path2D;for(const g of i.cuts){g.forEach((q,j)=>j?i.O.lineTo(...q):i.O.moveTo(...q));i.O.closePath()}}cx.save();cx.resetTransform();const r=cx.isPointInPath(i.O,u*t.c+v*t.s,v*t.c-u*t.s);cx.restore();return r};
 function draw(){const r=$('stage').getBoundingClientRect(),d=devicePixelRatio||1;if(cv.width!=Math.round(r.width*d)||cv.height!=Math.round(r.height*d)){cv.width=Math.round(r.width*d);cv.height=Math.round(r.height*d);cv.style.width=r.width+'px';cv.style.height=r.height+'px'}
  cx.setTransform(d,0,0,d,0,0);cx.clearRect(0,0,r.width,r.height);if(!L)return;const s=L.sheets[cur],m=M[L.material],W=$('vw').checked,fl=m.mirror&&$('vm').checked;
  cx.translate(ox,oy);cx.scale(Z,Z);cx.fillStyle=W?'#6b6f6d':{ply_trang:'#fff',ply_thuong:'#ecd2a6',basswood:'#f2e0c2',mica:'#e9f1f3'}[L.material];cx.fillRect(0,0,L.w,s.h);
  cx.save();if(fl){cx.translate(L.w,0);cx.scale(-1,1)}
- s.items.forEach((p,n)=>{const i=L.items[p.key];cx.save();cx.translate(p.x,p.y);if(p.k==1){cx.translate(i.h,0);cx.rotate(Math.PI/2)}if(p.k==2){cx.translate(i.w,i.h);cx.rotate(Math.PI)}if(p.k==3){cx.translate(0,i.w);cx.rotate(-Math.PI/2)}
+ s.items.forEach((p,n)=>{const i=L.items[p.key];cx.save();const T=tn(p);cx.translate(p.x+T.tx,p.y+T.ty);cx.rotate(T.a);
   const pa=R=>{const q=new Path2D;for(const g of R){g.forEach((v,j)=>j?q.lineTo(...v):q.moveTo(...v));q.closePath()}return q};i.C??=pa(i.cuts);i.P??=pa(i.print);
   if(W){if(m.white){cx.fillStyle='#fff';cx.fill(i.P,'evenodd')}}else{const g=img(i.id);if(g.complete&&g.naturalWidth)cx.drawImage(g,0,0,i.w,i.h)}
   const bad=s.bad.includes(n);if($('vc').checked||bad||n==sel){cx.lineWidth=(bad||n==sel?2.4:1.1)/Z;cx.strokeStyle=bad?'#d32020':n==sel?'#1273d6':'#e0148c';cx.stroke(i.C)}cx.restore()});
@@ -109,14 +110,14 @@ const snap=()=>{undo.push(JSON.stringify(L.sheets.map(s=>s.items)));if(undo.leng
 let saving=Promise.resolve();
 function sync(){const n=++seq,id=L.id,body={id,sheets:L.sheets.map(s=>s.items)};$('ex').disabled=true;saving=saving.then(()=>n==seq?run('update',body):null).then(r=>{if(!r||n!=seq||L.id!=id)return;L.sheets=r.sheets;say('');info();draw();$('ex').disabled=busy}).catch(e=>say(e.message,1))}
 let g=null;
-cv.onpointerdown=e=>{if(!L||busy)return;cv.focus();cv.setPointerCapture(e.pointerId);const [x,y]=pos(e),s=L.sheets[cur];let h=-1;for(let n=s.items.length-1;n>=0;n--){const p=s.items[n],b=bx(p);if(x>=p.x&&y>=p.y&&x<=p.x+b[0]&&y<=p.y+b[1]){h=n;break}}
+cv.onpointerdown=e=>{if(!L||busy)return;cv.focus();cv.setPointerCapture(e.pointerId);const [x,y]=pos(e),s=L.sheets[cur];let h=-1;for(let n=s.items.length-1;n>=0;n--){if(hit(s.items[n],x,y)){h=n;break}}
  if(e.button==1||e.button==2)h=-1;sel=h;g=h<0?{pan:[e.clientX-ox,e.clientY-oy]}:{n:h,dx:x-s.items[h].x,dy:y-s.items[h].y,mv:0};draw()};
 cv.onpointermove=e=>{if(!g)return;if(g.pan){ox=e.clientX-g.pan[0];oy=e.clientY-g.pan[1]}else{if(!g.mv){if(Math.abs(e.movementX)+Math.abs(e.movementY)<1)return;snap();g.mv=1}const [x,y]=pos(e),p=L.sheets[cur].items[g.n];p.x=+(x-g.dx).toFixed(2);p.y=+(y-g.dy).toFixed(2)}draw()};
 cv.onpointerup=cv.onpointercancel=()=>{if(g?.mv)sync();g=null};cv.oncontextmenu=e=>e.preventDefault();cv.ondblclick=()=>{if(sel<0)fit()};
 cv.addEventListener('wheel',e=>{if(!L)return;e.preventDefault();const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,k=Math.max(.1,Math.min(30,Z*Math.exp(-e.deltaY/600)))/Z;ox=x-(x-ox)*k;oy=y-(y-oy)*k;Z*=k;draw()},{passive:false});
 cv.onkeydown=e=>{if(!L||busy)return;const A=L.sheets[cur].items,p=A[sel];if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()=='z'){const u=undo.pop();if(u){JSON.parse(u).forEach((q,i)=>L.sheets[i].items=q);sel=-1;draw();sync()}e.preventDefault();return}
  if(!p||e.ctrlKey)return;const st=e.shiftKey?5:.5,mv={ArrowLeft:[-st,0],ArrowRight:[st,0],ArrowUp:[0,-st],ArrowDown:[0,st]}[e.key];
- if(mv){snap();p.x=+(p.x+mv[0]*(M[L.material].mirror&&$('vm').checked?-1:1)).toFixed(2);p.y=+(p.y+mv[1]).toFixed(2)}else if(e.key.toLowerCase()=='r'){snap();const b=bx(p);p.k=(p.k+1)%4;const c=bx(p);p.x+=(b[0]-c[0])/2;p.y+=(b[1]-c[1])/2}else if(e.key=='Delete'){snap();A.splice(sel,1);sel=-1}else return;e.preventDefault();L.sheets[cur].bad=[];draw();sync()};
+ if(mv){snap();p.x=+(p.x+mv[0]*(M[L.material].mirror&&$('vm').checked?-1:1)).toFixed(2);p.y=+(p.y+mv[1]).toFixed(2)}else if(e.key.toLowerCase()=='r'){snap();const b=bx(p);p.k=(p.k+(e.shiftKey?1/6:1))%4;if(Math.abs(p.k-Math.round(p.k))<1e-6)p.k=Math.round(p.k)%4;const c=bx(p);p.x+=(b[0]-c[0])/2;p.y+=(b[1]-c[1])/2}else if(e.key=='Delete'){snap();A.splice(sel,1);sel=-1}else return;e.preventDefault();L.sheets[cur].bad=[];draw();sync()};
 for(const i of['vw','vm','vc'])$(i).onchange=draw;new ResizeObserver(()=>{L?fit():draw()}).observe($('stage'));
 
 /* ---- đục lỗ: vị trí lưu theo tỉ lệ hình (0..1), đường kính và vành theo mm ---- */

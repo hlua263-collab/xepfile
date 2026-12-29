@@ -71,19 +71,41 @@ function clipArt(b, it) {
   for (const r of [...it.cuts, ...it.print]) { x.beginPath(); r.forEach((v, i) => i ? x.lineTo(v[0], v[1]) : x.moveTo(v[0], v[1])); x.closePath(); x.fill(); x.stroke(); }
   x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-in'; x.drawImage(b, 0, 0); b.close(); return m.transferToImageBitmap();
 }
+/* Hình xoay góc lẻ: lấy mẫu Lanczos một lần từ hình 300 DPI, có lật nếu cần, để không bị mềm nét */
+function rotArt(b, it, k, fl) {
+  const t = turn(k, it.w, it.h), sw = b.width, sh = b.height, c0 = new OffscreenCanvas(sw, sh), x0 = c0.getContext('2d', { willReadFrequently: true }); x0.drawImage(b, 0, 0); const D = x0.getImageData(0, 0, sw, sh).data; c0.width = 1;
+  const W = Math.ceil(t.w * PX), H = Math.ceil(t.h * PX), out = new ImageData(W, H), O = out.data, Q = 512, K = new Float32Array((Q + 1) * 6), sinc = v => v ? Math.sin(Math.PI * v) / (Math.PI * v) : 1;
+  for (let q = 0; q <= Q; q++) { let s = 0; for (let i = 0; i < 6; i++) { const v = i - 2 - q / Q, z = Math.abs(v) < 3 ? sinc(v) * sinc(v / 3) : 0; K[q * 6 + i] = z; s += z; } for (let i = 0; i < 6; i++) K[q * 6 + i] /= s; }
+  const kx = sw / it.w, ky = sh / it.h, ux = (fl ? -1 : 1) * t.c / PX * kx, uy = (fl ? 1 : -1) * t.s / PX * ky;
+  for (let j = 0, o = 0; j < H; j++) {
+    const X = (fl ? t.w - .5 / PX : .5 / PX) - t.tx, Y = (j + .5) / PX - t.ty; let u = (X * t.c + Y * t.s) * kx - .5, v = (-X * t.s + Y * t.c) * ky - .5;
+    for (let i = 0; i < W; i++, o += 4, u += ux, v += uy) {
+      const iu = Math.floor(u), iv = Math.floor(v); if (iu < -3 || iv < -3 || iu > sw + 2 || iv > sh + 2) continue; const cu = Math.max(0, Math.min(sw - 1, iu)), cv = Math.max(0, Math.min(sh - 1, iv));
+      if (!D[(cv * sw + cu) * 4 + 3] && !D[(Math.min(sh - 1, cv + 1) * sw + Math.min(sw - 1, cu + 1)) * 4 + 3] && !D[(cv * sw + Math.min(sw - 1, cu + 1)) * 4 + 3] && !D[(Math.min(sh - 1, cv + 1) * sw + cu) * 4 + 3]) continue;
+      const a = Math.round((u - iu) * Q) * 6, e = Math.round((v - iv) * Q) * 6; let r = 0, g = 0, z = 0, al = 0;
+      for (let y = 0; y < 6; y++) { const yy = iv + y - 2; if (yy < 0 || yy >= sh) continue; const wy = K[e + y]; for (let x = 0, p = (yy * sw + iu - 2) * 4; x < 6; x++, p += 4) { const xx = iu + x - 2; if (xx < 0 || xx >= sw) continue; const m = D[p + 3]; if (!m) continue; const f = wy * K[a + x] * m; r += D[p] * f; g += D[p + 1] * f; z += D[p + 2] * f; al += f; } }
+      if (al < .5) continue; O[o] = r / al; O[o + 1] = g / al; O[o + 2] = z / al; O[o + 3] = al;
+    }
+  }
+  x0.canvas.width = W; x0.canvas.height = H; x0.putImageData(out, 0, 0); return x0.canvas.transferToImageBitmap();
+}
 async function buildTif(sink, lay, sh, mat, tag, useLzw, getArt, tick) {
   const W = Math.round(lay.w * PX), H = Math.round(sh.h * PX), ch = mat.white ? 5 : 4, fl = mat.mirror, BH = 512;
   const art = new Map(); let n = 0; const keys = [...new Set(sh.items.map(p => p.key))];
   for (const k of keys) { const it = lay.items[k]; art.set(k, clipArt(await getArt(it, Math.max(1, Math.round(it.w * PX)), Math.max(1, Math.round(it.h * PX))), it)); tick(.15 * ++n / keys.length); }
   const cv = new OffscreenCanvas(W, BH), cx = cv.getContext('2d', { willReadFrequently: true }); if (!cx) throw Error('Trình duyệt hết bộ nhớ, hãy đóng bớt tab.');
-  const P = sh.items.map(p => { const b = art.get(p.key), it = lay.items[p.key], rw = p.k % 2 ? it.h : it.w; return { b, k: p.k, x: Math.round((fl ? lay.w - p.x - rw : p.x) * PX), y: Math.round(p.y * PX), w: p.k % 2 ? b.height : b.width, h: p.k % 2 ? b.width : b.height }; });
+  const P = sh.items.map(p => {
+    const it = lay.items[p.key], rw = turn(p.k, it.w, it.h).w; let b = art.get(p.key);
+    if (!Number.isInteger(p.k)) { const n = p.key + '@' + p.k; if (!art.has(n)) art.set(n, rotArt(b, it, p.k, fl)); b = art.get(n); return { b, k: -1, x: Math.round((fl ? lay.w - p.x - rw : p.x) * PX), y: Math.round(p.y * PX), w: b.width, h: b.height }; }
+    return { b, k: p.k, x: Math.round((fl ? lay.w - p.x - rw : p.x) * PX), y: Math.round(p.y * PX), w: p.k % 2 ? b.height : b.width, h: p.k % 2 ? b.width : b.height };
+  });
   const FX = (x) => fl ? lay.w - x : x, mk = Math.round(MARK * PX), F = Math.round(TEXT * PX), offs = [], cnts = []; let at = 8;
   await sink.write(new Uint8Array(8));
   for (let y0 = 0; y0 < H; y0 += BH) {
     const h = Math.min(BH, H - y0); cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, W, BH); cx.imageSmoothingEnabled = false;
     for (const q of P) {
       if (q.y >= y0 + h || q.y + q.h <= y0) continue; const m = [[1, 0, 0, 1, 0, 0], [0, 1, -1, 0, q.w, 0], [-1, 0, 0, -1, q.w, q.h], [0, -1, 1, 0, 0, q.h]][q.k];
-      cx.setTransform(1, 0, 0, 1, q.x, q.y - y0); if (fl) cx.transform(-1, 0, 0, 1, q.w, 0); cx.transform(...m); cx.drawImage(q.b, 0, 0);
+      cx.setTransform(1, 0, 0, 1, q.x, q.y - y0); if (q.k < 0) { cx.drawImage(q.b, 0, 0); continue; } if (fl) cx.transform(-1, 0, 0, 1, q.w, 0); cx.transform(...m); cx.drawImage(q.b, 0, 0);
     }
     cx.setTransform(1, 0, 0, 1, 0, -y0); cx.fillStyle = '#f00';
     for (const l of sh.lines) for (let i = 1; i < l.length; i++) { const a = Math.round(FX(l[i - 1][0]) * PX), b = Math.round(FX(l[i][0]) * PX), c = Math.round(l[i - 1][1] * PX), d = Math.round(l[i][1] * PX); cx.fillRect(Math.min(a, b) - 2, Math.min(c, d) - 2, Math.abs(a - b) + 4, Math.abs(c - d) + 4); }

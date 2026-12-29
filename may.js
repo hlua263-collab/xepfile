@@ -93,12 +93,13 @@ async function shapeOf(q, s, off, items, cache) {
     const D = x.getImageData(0, 0, g.W, g.H).data, a = new Uint8Array(g.W * g.H); for (let k = 0; k < a.length; k++) a[k] = D[k * 4 + 3]; G = makeGeometry(a, w, h, g, o); if (GEO.size > 200) GEO.clear(); GEO.set(gk, G);
   }
   const dpi = q.px[0] / w * 25.4, warn = [...G.warn]; if (G.parts > 1) warn.push(`Hình có ${G.parts} mảnh rời, mỗi mảnh cắt riêng. Muốn dính liền thì tăng "Nối mảnh rời" trong Thông số.`); if (dpi < 150) warn.push(`Ảnh chỉ đạt ${dpi.toFixed(0)} DPI ở cỡ này, in ra có thể mờ.`);
-  items[key] = { id: q.id, name: q.name, w, h, holes, hd, ring, cuts: G.cuts, print: G.print, area: G.area, warn }; return cache[key] = { key, w, h, area: G.area, stamp: G.stamp };
+  items[key] = { id: q.id, name: q.name, w, h, holes, hd, ring, cuts: G.cuts, print: G.print, area: G.area, warn }; return cache[key] = { key, w, h, area: G.area, outer: G.outer, T: new Map() };
 }
 async function build({ req, mat, s }, tick) {
   const t0 = Date.now(), off = s.offsets[req.material], w = +req.w, h = +req.h, m = s.margin_mm; if (!(w >= 100 && w <= 1300 && h >= 100 && h <= 3000)) throw Error('Khổ ngang phải từ 100 đến 1300 mm, khổ dọc từ 100 đến 3000 mm.');
-  NFP = new Map(); TT.clear(); const items = {}, cache = {}, notes = [], all = req.mode === 'bulk' ? req.items : req.orders.flatMap(o => o.items); let n = 0;
+  NFP = new Map(); TT.clear(); RES = .5; const items = {}, cache = {}, notes = [], all = req.mode === 'bulk' ? req.items : req.orders.flatMap(o => o.items); let n = 0;
   for (const q of all) { tick(.5 * n++ / all.length, 'Đang dò viền'); await shapeOf(q, s, off, items, cache); }
+  const big = Object.values(items).reduce((a, i) => Math.max(a, Math.hypot(i.w, i.h)), 0); RES = big <= 160 ? .25 : .5;
   const c = MARK + 1, tw = textW('goc   tam 99 (in 999 tam)') + 4, B = [[0, 0, c, c], [w - c, 0, c, c], [0, h - c, c, c], [w - c, h - c, c, c], [mat.mirror ? w - c - tw : c, 0, tw, c - 1]];
   const unit = (q) => Array(Math.max(0, Math.round(q.qty))).fill(cache[`${q.id}|${+(+q.w_mm).toFixed(2)}|${q.hk || 0}`]), tooBig = 'Có hình lớn hơn khổ tấm. Hãy giảm kích thước hoặc đổi khổ.', MAXU = 6000; let out, orders = [], sets = null, name; tick(.5, 'Đang xếp');
   if (req.mode === 'bulk') {
@@ -115,7 +116,7 @@ async function build({ req, mat, s }, tick) {
   NFP = new Map(); TT.clear(); L = finish({ id: Date.now().toString(36), material: req.material, mode: req.mode, name, w, h, set: { margin_mm: m, trim: s.trim }, items, orders, sets, notes, sheets: out.map(([x, copies]) => ({ copies, items: x.items, labels: x.labels, lines: x.lines })) });
   L.seconds = +((Date.now() - t0) / 1000).toFixed(1); return L;
 }
-function update({ id, sheets }) { if (!L || L.id !== id) throw Error('Bản xếp đã cũ, hãy bấm Xếp file lại.'); sheets.forEach((q, i) => L.sheets[i].items = q.map(p => ({ ...p, k: p.k % 4 }))); return { sheets: finish(L).sheets }; }
+function update({ id, sheets }) { if (!L || L.id !== id) throw Error('Bản xếp đã cũ, hãy bấm Xếp file lại.'); sheets.forEach((q, i) => L.sheets[i].items = q.map(p => ({ ...p, k: ((p.k % 4) + 4) % 4 }))); return { sheets: finish(L).sheets }; }
 
 /* ---- xuất ---- */
 const safe = (t) => t.replace(/đ/g, 'd').replace(/Đ/g, 'D').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '').slice(0, 90) || 'don hang';

@@ -144,33 +144,32 @@ function makeGeometry(alpha, w, h, g, o) {
     });
   }
   const fin = (cs, t) => cs.map(c => mm(simplify(c, t / r))).filter(c => c.length > 2);
-  return { cuts: [...fin(cut, .03), ...circles], print: fin(pr, .05), warn, parts, stamp: stampOf(dc, dp, w, h, g, o), area: outerArea(cut) - circles.length * Math.PI * o.hd * o.hd / 4 };
+  return { cuts: [...fin(cut, .03), ...circles], print: fin(pr, .05), warn, parts, outer: outerOf(dc, dp, g, o), area: outerArea(cut) - circles.length * Math.PI * o.hd * o.hd / 4 };
 }
 const minmax = (a) => { let l = a[0], m = a[0]; for (const v of a) { if (v < l) l = v; if (v > m) m = v; } return [l, m]; };
 
-/* Lưới ô RES mm phủ kín vùng cấm (nét cắt + nửa khe, vùng in + nửa khe), đã lấp lỗ */
-const RES = .5;
-function stampOf(dc, dp, w, h, g, o) {
-  const { r, P, W, H } = g, g1 = o.gap / 2 / r + .1 / r, g2 = o.pgap / 2 / r + .1 / r, hit = (k) => dc[k] < g1 || dp[k] < g2;
-  let x0 = W, y0 = H, x1 = 0, y1 = 0;
-  for (let y = 0, k = 0; y < H; y++) for (let x = 0; x < W; x++, k++) if (hit(k)) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-  const s = RES / r, nw = Math.ceil((x1 - x0 + 1) / s), nh = Math.ceil((y1 - y0 + 1) / s), m = new Uint8Array(nw * nh);
-  for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) {
-    const a = Math.floor(x0 + i * s), b = Math.min(x1, Math.ceil(x0 + (i + 1) * s)), c = Math.floor(y0 + j * s), e = Math.min(y1, Math.ceil(y0 + (j + 1) * s));
-    q: for (let y = c; y <= e; y++) for (let x = a; x <= b; x++) if (hit(y * W + x)) { m[j * nw + i] = 1; break q; }
-  }
-  const st = [], out = new Uint8Array(nw * nh), push = (i, j) => { const k = j * nw + i; if (i >= 0 && j >= 0 && i < nw && j < nh && !m[k] && !out[k]) { out[k] = 1; st.push(k); } };
-  for (let i = 0; i < nw; i++) { push(i, 0); push(i, nh - 1); } for (let j = 0; j < nh; j++) { push(0, j); push(nw - 1, j); }
-  while (st.length) { const k = st.pop(), i = k % nw, j = (k / nw) | 0; push(i - 1, j); push(i + 1, j); push(i, j - 1); push(i, j + 1); }
-  for (let k = 0; k < m.length; k++) m[k] = out[k] ? 0 : 1;
-  const ox = (x0 - P) * r, oy = (y0 - P) * r, L = [];
-  for (let k = 0; k < 4; k++) {
-    const kw = k % 2 ? nh : nw, kh = k % 2 ? nw : nh, at = [(i, j) => j * nw + i, (i, j) => (nh - 1 - i) * nw + j, (i, j) => (nh - 1 - j) * nw + nw - 1 - i, (i, j) => i * nw + nw - 1 - j][k];
-    const rows = [];
-    for (let j = 0; j < kh; j++) { const q = []; for (let i = 0, on = 0; i <= kw; i++) { const v = i < kw && m[at(i, j)]; if (v && !on) { q.push(i); on = 1; } else if (!v && on) { q.push(i); on = 0; } } rows.push(q); }
-    const X = ox + nw * RES, Y = oy + nh * RES;
-    L.push({ w: kw, h: kh, rows, ox: [ox, h - Y, w - X, oy][k], oy: [oy, ox, h - Y, w - X][k] });
-  }
-  return L;
+/* Viền ngoài của vùng cấm (nét cắt + nửa khe, vùng in + nửa khe), mm. Lỗ bên trong coi như đã lấp */
+function outerOf(dc, dp, g, o) {
+  const { r, P, W, H } = g, g1 = o.gap / 2 / r + .1 / r, g2 = o.pgap / 2 / r + .1 / r, f = new Float32Array(W * H); for (let k = 0; k < f.length; k++) f[k] = Math.min(dc[k] - g1, dp[k] - g2);
+  const cs = contours(f, W, H).filter(c => area(c) > 0).sort((a, b) => area(b) - area(a)), keep = []; for (const c of cs) if (!keep.some(q => inside(c[0][0], c[0][1], [q]))) keep.push(c);
+  return keep.map(c => simplify(c, .03 / r).map(([x, y]) => [(x + .5 - P) * r, (y + .5 - P) * r]));
 }
-const rotPt = (x, y, k, w, h) => k === 0 ? [x, y] : k === 1 ? [h - y, x] : k === 2 ? [w - x, h - y] : [y, w - x];
+/* xoay k phần tư vòng (k lẻ được: 1/3 = 30 độ), góc trái trên của khung hình xoay vẫn ở (0,0) */
+const turn = (k, w, h) => { const q = ((k % 4) + 4) % 4, a = q * Math.PI / 2, c = Number.isInteger(q) ? [1, 0, -1, 0][q] : Math.cos(a), s = Number.isInteger(q) ? [0, 1, 0, -1][q] : Math.sin(a); return { c, s, tx: Math.max(0, -c * w) + Math.max(0, s * h), ty: Math.max(0, -s * w) + Math.max(0, -c * h), w: Math.abs(c) * w + Math.abs(s) * h, h: Math.abs(s) * w + Math.abs(c) * h }; };
+const rotPt = (x, y, k, w, h) => { const t = turn(k, w, h); return [x * t.c - y * t.s + t.tx, x * t.s + y * t.c + t.ty]; };
+/* Lưới ô RES mm của hình đã xoay deg độ: ô nào bị chạm dù chỉ một phần cũng tính là đã dùng */
+let RES = .5; const SUB = 5;             // hình nhỏ dùng lưới mịn 0,25 mm, xem build
+function stampAt(outer, w, h, deg) {
+  const t = turn(deg / 90, w, h), R = outer.map(r => r.map(([x, y]) => [x * t.c - y * t.s + t.tx, x * t.s + y * t.c + t.ty])); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const r of R) for (const [x, y] of r) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const nw = Math.max(1, Math.ceil((x1 - x0) / RES)), nh = Math.max(1, Math.ceil((y1 - y0) / RES)), d = RES / SUB, L = Array.from({ length: nh * SUB }, () => []), rows = [], on = new Uint8Array(nw + 1);
+  for (const r of R) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    let [ax, ay] = r[j], [bx, by] = r[i]; if (ay === by) continue; if (ay > by) [ax, ay, bx, by] = [bx, by, ax, ay];
+    for (let q = Math.max(0, Math.ceil((ay - y0) / d - .5)), y; q < L.length && (y = y0 + (q + .5) * d) < by; q++) L[q].push(ax + (bx - ax) * (y - ay) / (by - ay));
+  }
+  for (let j = 0; j < nh; j++) {
+    on.fill(0); for (let q = j * SUB; q < (j + 1) * SUB; q++) { const v = L[q].sort((a, b) => a - b); for (let i = 0; i + 1 < v.length; i += 2) on.fill(1, Math.max(0, Math.floor((v[i] - x0) / RES)), Math.min(nw, Math.ceil((v[i + 1] - x0) / RES))); }
+    const q = []; for (let i = 0, p = 0; i <= nw; i++) { const v = i < nw ? on[i] : 0; if (v !== p) { q.push(i); p = v; } } rows.push(q);
+  }
+  return { w: nw, h: nh, rows, ox: x0, oy: y0 };
+}
