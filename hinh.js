@@ -104,11 +104,11 @@ function despeckle(a, W, H, minPx) {
 /* Lưới dùng để tính 1 hình: r mm mỗi px, đệm P px quanh khung */
 function gridFor(w, h, o) {
   const r = Math.max(.1, Math.max(w, h) / 1600);
-  const P = Math.ceil((Math.max(0, o.offset) + Math.max(o.gap, o.pgap) / 2 + Math.max(o.smooth, o.join / 2) + (o.loop ? 7 : 0) + 2) / r);
+  const P = Math.ceil((Math.max(0, o.offset) + Math.max(o.gap, o.pgap) / 2 + Math.max(o.smooth, o.join / 2) + (o.pad || 0) + 2) / r);
   return { r, P, W: Math.ceil(w / r) + 2 * P, H: Math.ceil(h / r) + 2 * P };
 }
 
-/* alpha: Uint8 trên lưới g. o: offset, smooth, join, minHole, loop, gap, pgap */
+/* alpha: Uint8 trên lưới g. o: offset, smooth, join, minHole, holes [[x,y] mm], hd, ring, gap, pgap */
 function makeGeometry(alpha, w, h, g, o) {
   const { r, P, W, H } = g, warn = [], mm = (c) => c.map(([x, y]) => [+((x + .5 - P) * r).toFixed(3), +((y + .5 - P) * r).toFixed(3)]);
   const a = new Float32Array(W * H);
@@ -130,15 +130,21 @@ function makeGeometry(alpha, w, h, g, o) {
     dc = d; cut = good(base); if (!cut.length) cut = base;
     warn.push('Hình quá mảnh so với độ ăn vào trong, nét cắt đang để sát viền.');
   } else { const n1 = cut.filter(c => area(c) > 0).length; if (o.offset < 0 && n1 > n0) warn.push(`Có chỗ hẹp hơn ${Math.abs(o.offset) * 2} mm nên nét cắt bị đứt thành ${n1} mảnh.`); }
-  if (o.loop) {                                      // tai móc: vành 8 mm, lỗ 3 mm, nhô ở đỉnh
-    const big = cut.reduce((m, c) => area(c) > area(m) ? c : m), xs = big.map(p => p[0]), x0 = Math.min(...minmax(xs)), x1 = Math.max(...minmax(xs)), cx = (x0 + x1) / 2;
-    const near = big.filter(p => Math.abs(p[0] - cx) <= Math.max(2 / r, (x1 - x0) * .12)), top = (near.length ? near : big).reduce((m, p) => p[1] < m[1] ? p : m);
-    const hx = top[0], hy = top[1] - 2 / r; dc = Float32Array.from(dc);
-    for (let y = 0, k = 0; y < H; y++) for (let x = 0; x < W; x++, k++) { const q = Math.hypot(x - hx, y - hy); dc[k] = Math.max(Math.min(dc[k], q - 4 / r), 1.5 / r - q); }
-    cut = ringsOf(dc).filter(c => { const A = area(c) * r * r; return A > 0 ? A > 4 : 2 * Math.sqrt(-A / Math.PI) >= Math.min(2.5, o.minHole); });
+  const circles = [];
+  if (o.holes?.length) {                             // lỗ do người dùng đặt, kèm vành bao quanh nếu có
+    const px = ([x, y]) => [x / r + P - .5, y / r + P - .5], near = (c, x, y) => { let m = 1e9; for (const q of c) for (let i = 0, j = q.length - 1; i < q.length; j = i++) m = Math.min(m, ptSeg(x, y, q[j], q[i])); return m; };
+    if (o.ring > 0) {
+      const R0 = (o.hd / 2 + o.ring) / r; dc = Float32Array.from(dc);
+      o.holes.forEach((q, n) => { const [hx, hy] = px(q); if (!inside(hx, hy, cut) && near(cut, hx, hy) > R0 - .5 / r) throw Error(`Lỗ ${n + 1} của ${o.name}: vành không chạm vào hình. Hãy kéo lỗ lại gần hình.`); for (let y = 0, k = 0; y < H; y++) for (let x = 0; x < W; x++, k++) { const v = Math.hypot(x - hx, y - hy) - R0; if (v < dc[k]) dc[k] = v; } });
+      cut = good(ringsOf(dc));
+    }
+    o.holes.forEach((q, n) => {
+      const [hx, hy] = px(q); if (!inside(hx, hy, cut) || near(cut, hx, hy) < (o.hd / 2 + .45) / r || o.holes.some((z, m) => m < n && Math.hypot(z[0] - q[0], z[1] - q[1]) < o.hd + .45)) throw Error(`Lỗ ${n + 1} của ${o.name} sát mép, ra ngoài hình hoặc chồng lên lỗ khác. Hãy dời lỗ hoặc tăng vành.`);
+      circles.push(Array.from({ length: 64 }, (_, i) => [+(q[0] + o.hd / 2 * Math.cos(i * Math.PI / 32)).toFixed(3), +(q[1] - o.hd / 2 * Math.sin(i * Math.PI / 32)).toFixed(3)]));
+    });
   }
   const fin = (cs, t) => cs.map(c => mm(simplify(c, t / r))).filter(c => c.length > 2);
-  return { cuts: fin(cut, .03), print: fin(pr, .05), warn, parts, stamp: stampOf(dc, dp, w, h, g, o), area: outerArea(cut) };
+  return { cuts: [...fin(cut, .03), ...circles], print: fin(pr, .05), warn, parts, stamp: stampOf(dc, dp, w, h, g, o), area: outerArea(cut) - circles.length * Math.PI * o.hd * o.hd / 4 };
 }
 const minmax = (a) => { let l = a[0], m = a[0]; for (const v of a) { if (v < l) l = v; if (v > m) m = v; } return [l, m]; };
 

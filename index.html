@@ -84,5 +84,12 @@ dialog{border:0;border-radius:12px;padding:18px 20px;width:min(720px,92vw);max-h
  <label class="c"><input type="checkbox" id="s_download">Lưu vào mục Tải xuống của trình duyệt, không chọn thư mục</label>
  <div class="row" id="dirrow"><span style="flex:1">Thư mục xuất file: <b id="dirname"></b></span><button id="bdir">Đổi thư mục</button></div>
  <div class="row" style="margin-top:14px;justify-content:flex-end"><button data-close>Đóng</button><button class="p" id="sok">Lưu</button></div></dialog>
+<dialog id="dho"><h2 style="font-size:17px">Đục lỗ</h2><div id="h_name" class="mut"></div>
+ <div class="row" style="margin:10px 0"><label class="f">Số lỗ<input type="number" id="h_n" min="0" max="50" step="1"></label><label class="f">Đường kính lỗ (mm)<input type="number" id="h_d" min="1" max="50" step="any"></label><label class="f">Vành quanh lỗ (mm), 0 là không có<input type="number" id="h_r" min="0" max="20" step="any"></label></div>
+ <div><canvas id="hcv" tabindex="0" aria-label="Hình để đặt lỗ" style="position:static;display:block;border:1px solid var(--line);border-radius:8px;cursor:crosshair;background:repeating-conic-gradient(#e6e4de 0 25%,#f7f6f2 0 50%) 0/16px 16px"></canvas></div>
+ <div class="mut" style="margin-top:6px">Bấm vào hình để thêm lỗ, kéo để dời, phím Delete để xoá. Vành giữ cho lỗ không bị hở khi đặt sát mép hoặc nhô ra ngoài.</div>
+ <div class="row" id="h_sel" style="margin-top:8px" hidden><b id="h_i" style="white-space:nowrap"></b><label class="f">Cách mép trái (mm)<input type="number" id="h_x" step="any"></label><label class="f">Cách mép trên (mm)<input type="number" id="h_y" step="any"></label><button id="h_del" style="white-space:nowrap">Xoá lỗ này</button></div>
+ <div id="h_msg" class="err" role="status" style="margin-top:8px"></div>
+ <div class="row" style="margin-top:14px;justify-content:flex-end"><button id="h_clr" style="margin-right:auto">Xoá hết lỗ</button><button data-close>Huỷ</button><button class="p" id="h_ok">Lưu</button></div></dialog>
 <dialog id="dhis"><div class="row"><h2 style="font-size:17px;flex:1">Đã xuất</h2><button data-close>Đóng</button></div><div id="his"></div></dialog>
-<script src="app.js?v=4"></script></body></html>
+<script src="app.js?v=5"></script></body></html>

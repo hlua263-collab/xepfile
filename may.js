@@ -86,21 +86,21 @@ async function printArt(id, w, h) {
 const GEO = new Map(); let L = null;
 const mcx = new OffscreenCanvas(8, 8).getContext('2d'); const textW = (t) => { mcx.font = '200px Arial, sans-serif'; return mcx.measureText(t).width / 200 * TEXT; };
 async function shapeOf(q, s, off, items, cache) {
-  const w = +(+q.w_mm).toFixed(2), h = +(w * q.px[1] / q.px[0]).toFixed(2), key = `${q.id}|${w}|${+!!q.loop}`; if (!(w >= 3 && w <= 3000)) throw Error(`Kích thước của ${q.name} không hợp lệ.`); if (cache[key]) return cache[key];
-  const o = { offset: off, smooth: s.smooth_mm, join: s.join_mm, minHole: s.min_hole_mm, loop: !!q.loop, gap: s.gap_mm, pgap: s.print_gap_mm }, gk = key + JSON.stringify(o); let G = GEO.get(gk);
+  const w = +(+q.w_mm).toFixed(2), h = +(w * q.px[1] / q.px[0]).toFixed(2), key = `${q.id}|${w}|${q.hk || 0}`, hd = Math.max(1, Math.min(50, +q.hd || 3)), ring = Math.max(0, Math.min(20, +q.hr || 0)), holes = (q.holes || []).slice(0, 50).map(([x, y]) => [+(x * w).toFixed(3), +(y * h).toFixed(3)]); if (!(w >= 3 && w <= 3000)) throw Error(`Kích thước của ${q.name} không hợp lệ.`); if (cache[key]) return cache[key];
+  const o = { offset: off, smooth: s.smooth_mm, join: s.join_mm, minHole: s.min_hole_mm, holes, hd, ring, name: holes.length ? q.name : '', pad: holes.reduce((m, [x, y]) => Math.max(m, hd / 2 + ring + Math.max(-x, -y, x - w, y - h)), 0), gap: s.gap_mm, pgap: s.print_gap_mm }, gk = key + JSON.stringify(o); let G = GEO.get(gk);
   if (!G) {
     const g = gridFor(w, h, o), c = new OffscreenCanvas(g.W, g.H), x = c.getContext('2d', { willReadFrequently: true }), tw = Math.max(1, Math.round(w / g.r)), th = Math.max(1, Math.round(h / g.r)), b = await bitmap(q.id, tw, th); x.imageSmoothingQuality = 'high'; x.drawImage(b, g.P, g.P, w / g.r, h / g.r); b.close();
     const D = x.getImageData(0, 0, g.W, g.H).data, a = new Uint8Array(g.W * g.H); for (let k = 0; k < a.length; k++) a[k] = D[k * 4 + 3]; G = makeGeometry(a, w, h, g, o); if (GEO.size > 200) GEO.clear(); GEO.set(gk, G);
   }
   const dpi = q.px[0] / w * 25.4, warn = [...G.warn]; if (G.parts > 1) warn.push(`Hình có ${G.parts} mảnh rời, mỗi mảnh cắt riêng. Muốn dính liền thì tăng "Nối mảnh rời" trong Thông số.`); if (dpi < 150) warn.push(`Ảnh chỉ đạt ${dpi.toFixed(0)} DPI ở cỡ này, in ra có thể mờ.`);
-  items[key] = { id: q.id, name: q.name, w, h, loop: !!q.loop, cuts: G.cuts, print: G.print, area: G.area, warn }; return cache[key] = { key, w, h, area: G.area, stamp: G.stamp };
+  items[key] = { id: q.id, name: q.name, w, h, holes, hd, ring, cuts: G.cuts, print: G.print, area: G.area, warn }; return cache[key] = { key, w, h, area: G.area, stamp: G.stamp };
 }
 async function build({ req, mat, s }, tick) {
   const t0 = Date.now(), off = s.offsets[req.material], w = +req.w, h = +req.h, m = s.margin_mm; if (!(w >= 100 && w <= 1300 && h >= 100 && h <= 3000)) throw Error('Khổ ngang phải từ 100 đến 1300 mm, khổ dọc từ 100 đến 3000 mm.');
   NFP = new Map(); const items = {}, cache = {}, notes = [], all = req.mode === 'bulk' ? req.items : req.orders.flatMap(o => o.items); let n = 0;
   for (const q of all) { tick(.5 * n++ / all.length, 'Đang dò viền'); await shapeOf(q, s, off, items, cache); }
   const c = MARK + 1, tw = textW('goc   tam 99 (in 999 tam)') + 4, B = [[0, 0, c, c], [w - c, 0, c, c], [0, h - c, c, c], [w - c, h - c, c, c], [mat.mirror ? w - c - tw : c, 0, tw, c - 1]];
-  const unit = (q) => Array(Math.max(0, Math.round(q.qty))).fill(cache[`${q.id}|${+(+q.w_mm).toFixed(2)}|${+!!q.loop}`]), tooBig = 'Có hình lớn hơn khổ tấm. Hãy giảm kích thước hoặc đổi khổ.', MAXU = 6000; let out, orders = [], sets = null, name; tick(.5, 'Đang xếp');
+  const unit = (q) => Array(Math.max(0, Math.round(q.qty))).fill(cache[`${q.id}|${+(+q.w_mm).toFixed(2)}|${q.hk || 0}`]), tooBig = 'Có hình lớn hơn khổ tấm. Hãy giảm kích thước hoặc đổi khổ.', MAXU = 6000; let out, orders = [], sets = null, name; tick(.5, 'Đang xếp');
   if (req.mode === 'bulk') {
     const one = req.items.flatMap(unit); if (!one.length) throw Error('Chưa có hình nào để xếp.'); const by = req.by === 'sheets', want = Math.max(1, Math.round(req.count) || 1);
     const [k, full] = maxSets(one, w, h, m, B, s.rotate, by ? 1e6 : want, q => tick(.5 + q * .45, 'Đang xếp')); out = [];
