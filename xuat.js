@@ -1,0 +1,141 @@
+/* Xuất TIF CMYK (thêm kênh Spot trắng) và DXF. TIF được vẽ và ghi từng dải nên không tốn RAM theo cỡ tấm. */
+'use strict';
+const PX = 300 / 25.4, NL = 33, ML = 13; let LUT = null, INV = null, DXF = '';
+async function loadData() {
+  if (LUT) return; const [b, t] = await Promise.all([fetch('mau.bin'), fetch('khuon.dxf')]); if (!b.ok || !t.ok) throw Error('Không tải được bảng màu, hãy tải lại trang.');
+  const u = new Uint8Array(await b.arrayBuffer()); INV = u.subarray(NL ** 3 * 4); DXF = await t.text(); LUT = u.subarray(0, NL ** 3 * 4);
+}
+/* RGB(A) đặt trên nền trắng -> CMYK(+trắng) */
+function toCMYK(s, out, ch) {
+  const n = s.length / 4, F = new Float32Array(256), I = new Uint8Array(256), R = NL * NL * 4, G = NL * 4, B = 4; let last = -1, c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+  for (let i = 0; i < 256; i++) { const p = i / 255 * (NL - 1); I[i] = Math.min(NL - 2, p | 0); F[i] = p - I[i]; }
+  for (let i = 0, a = 0, o = 0; i < n; i++, a += 4, o += ch) {
+    const al = s[a + 3]; if (!al) { out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 0; if (ch === 5) out[o + 4] = 255; continue; }
+    let r = s[a], g = s[a + 1], b = s[a + 2]; if (al < 255) { r = (r * al / 255 + 255 - al + .5) | 0; g = (g * al / 255 + 255 - al + .5) | 0; b = (b * al / 255 + 255 - al + .5) | 0; }
+    const id = r << 16 | g << 8 | b;
+    if (id !== last) {
+      last = id;
+      if (id === 0xffffff) c0 = c1 = c2 = c3 = 0; else {
+        const k = I[r] * R + I[g] * G + I[b] * B, x = F[r], y = F[g], z = F[b], q = [0, 0, 0, 0];
+        for (let c = 0; c < 4; c++) { const e = k + c, l = (p) => LUT[p] + (LUT[p + B] - LUT[p]) * z, u = l(e) + (l(e + G) - l(e)) * y, v = l(e + R) + (l(e + R + G) - l(e + R)) * y; q[c] = (u + (v - u) * x + .5) | 0; }
+        c0 = q[0]; c1 = q[1]; c2 = q[2]; c3 = q[3];
+      }
+    }
+    out[o] = c0; out[o + 1] = c1; out[o + 2] = c2; out[o + 3] = c3; if (ch === 5) { const w = (al - 64) * 2; out[o + 4] = 255 - (w < 0 ? 0 : w > 255 ? 255 : w); }
+  }
+}
+function cmykToRGB(c, m, y, k, out, o) {
+  const P = [c, m, y, k].map(v => v / 255 * (ML - 1)), I = P.map(v => Math.min(ML - 2, v | 0)), F = P.map((v, i) => v - I[i]); let r = 0, g = 0, b = 0;
+  for (let q = 0; q < 16; q++) { let w = 1, e = 0; for (let i = 0; i < 4; i++) { const t = (q >> (3 - i)) & 1; w *= t ? F[i] : 1 - F[i]; e = e * ML + I[i] + t; } if (w) { e *= 3; r += w * INV[e]; g += w * INV[e + 1]; b += w * INV[e + 2]; } }
+  out[o] = r + .5; out[o + 1] = g + .5; out[o + 2] = b + .5;
+}
+/* ---- LZW kiểu TIFF ---- */
+const LZ = { key: new Int32Array(1 << 14), val: new Uint16Array(1 << 14), gen: new Int32Array(1 << 14), g: 0 };
+function lzw(src) {
+  let out = new Uint8Array(src.length / 2 + 1024 | 0), op = 0, acc = 0, nb = 0, bits = 9, next = 258; const M = (1 << 14) - 1;
+  const put = (c) => { acc = (acc << bits | c) & 0x3fffffff; nb += bits; while (nb >= 8) { nb -= 8; if (op === out.length) { const n = new Uint8Array(out.length * 2); n.set(out); out = n; } out[op++] = acc >> nb & 255; } acc &= (1 << nb) - 1; };
+  LZ.g++; put(256); let p = src[0];
+  for (let i = 1; i < src.length; i++) {
+    const c = src[i], key = p << 8 | c; let h = (key * 40503 >>> 4) & M; while (LZ.gen[h] === LZ.g && LZ.key[h] !== key) h = (h + 1) & M;
+    if (LZ.gen[h] === LZ.g) { p = LZ.val[h]; continue; }
+    put(p); LZ.gen[h] = LZ.g; LZ.key[h] = key; LZ.val[h] = next++; if (next === 512 || next === 1024 || next === 2048) bits++;
+    if (next === 4095) { put(256); LZ.g++; next = 258; bits = 9; } p = c;
+  }
+  put(p); next++; if (next === 512 || next === 1024 || next === 2048) bits++; put(257); if (nb) { acc <<= 8 - nb; nb = 8; if (op === out.length) { const n = new Uint8Array(op + 1); n.set(out); out = n; } out[op++] = acc & 255; }
+  return out.slice(0, op);
+}
+function unlzw(src, len) {
+  const out = new Uint8Array(len), pre = new Uint16Array(4097), ch = new Uint8Array(4097), ln = new Uint16Array(4097); for (let i = 0; i < 256; i++) { ch[i] = i; ln[i] = 1; } let bits = 9, next = 258, old = -1, acc = 0, nb = 0, op = 0;
+  for (let i = 0; op < len;) {
+    while (nb < bits) { if (i >= src.length) return out; acc = (acc << 8 | src[i++]) & 0x7fffffff; nb += 8; } nb -= bits; const c = acc >> nb & ((1 << bits) - 1); acc &= (1 << nb) - 1;
+    if (c === 257) break; if (c === 256) { bits = 9; next = 258; old = -1; continue; }
+    if (old >= 0 && next < 4097) { let f = c < next ? c : old; while (f > 255) f = pre[f]; pre[next] = old; ch[next] = f; ln[next] = ln[old] + 1; next++; if (next === 511 || next === 1023 || next === 2047) bits++; }
+    const L = ln[c]; for (let q = c, k = op + L - 1; k >= op; k--) { if (k < len) out[k] = ch[q]; q = pre[q]; } op += L; old = c;
+  }
+  return out;
+}
+/* ---- TIF ---- */
+const be = (n, b) => Array.from({ length: b }, (_, i) => n / 2 ** (8 * (b - 1 - i)) & 255);
+const irb = (id, d) => [56, 66, 73, 77, ...be(id, 2), 0, 0, ...be(d.length, 4), ...d, ...(d.length & 1 ? [0] : [])];
+const PS = [...irb(1005, [1, 44, 0, 0, 0, 1, 0, 1, 1, 44, 0, 0, 0, 1, 0, 1]), ...irb(1006, [1, 49]), ...irb(1045, [0, 0, 0, 2, 0, 49, 0, 0]), ...irb(1053, [0, 0, 0, 4]), ...irb(1077, [0, 0, 0, 1, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 2])];
+function ifd(at, W, H, ch, comp, rps, offs, cnts) {
+  const E = [], extra = []; let p = 0; const T = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8 };
+  const tags = [[256, 4, [W]], [257, 4, [H]], [258, 3, Array(ch).fill(8)], [259, 3, [comp]], [262, 3, [5]], [273, 4, offs], [274, 3, [1]], [277, 3, [ch]], [278, 4, [rps]], [279, 4, cnts], [282, 5, [300, 1]], [283, 5, [300, 1]], [284, 3, [1]], [296, 3, [2]], [305, 2, [...'Xep File VTN\0'].map(c => c.charCodeAt(0))], ...(ch === 5 ? [[338, 3, [0]], [34377, 1, PS]] : [])];
+  const base = at + 2 + tags.length * 12 + 4, le = (v, n) => Array.from({ length: n }, (_, i) => v / 2 ** (8 * i) & 255);
+  for (const [id, t, v] of tags) { const n = t === 5 ? v.length / 2 : v.length, sz = t === 5 ? 4 : T[t], d = v.flatMap(x => le(x, sz)); E.push(...le(id, 2), ...le(t, 2), ...le(n, 4)); if (d.length <= 4) { while (d.length < 4) d.push(0); E.push(...d); } else { E.push(...le(base + p, 4)); if (d.length & 1) d.push(0); for (const b of d) extra.push(b); p += d.length; } }
+  return new Uint8Array([...le(tags.length, 2), ...E, 0, 0, 0, 0, ...extra]);
+}
+/* Bỏ mực nằm ngoài nét cắt và viền hình quá 0,4 mm, để khung chỉ mờ không in đè sang hình bên cạnh */
+function clipArt(b, it) {
+  const w = b.width, h = b.height, m = new OffscreenCanvas(w, h), x = m.getContext('2d'); x.scale(PX, PX); x.lineWidth = .8; x.lineJoin = 'round';
+  for (const r of [...it.cuts, ...it.print]) { x.beginPath(); r.forEach((v, i) => i ? x.lineTo(v[0], v[1]) : x.moveTo(v[0], v[1])); x.closePath(); x.fill(); x.stroke(); }
+  x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-in'; x.drawImage(b, 0, 0); b.close(); return m.transferToImageBitmap();
+}
+async function buildTif(sink, lay, sh, mat, tag, useLzw, getArt, tick) {
+  const W = Math.round(lay.w * PX), H = Math.round(sh.h * PX), ch = mat.white ? 5 : 4, fl = mat.mirror, BH = 512;
+  const art = new Map(); let n = 0; const keys = [...new Set(sh.items.map(p => p.key))];
+  for (const k of keys) { const it = lay.items[k]; art.set(k, clipArt(await getArt(it, Math.max(1, Math.round(it.w * PX)), Math.max(1, Math.round(it.h * PX))), it)); tick(.15 * ++n / keys.length); }
+  const cv = new OffscreenCanvas(W, BH), cx = cv.getContext('2d', { willReadFrequently: true }); if (!cx) throw Error('Trình duyệt hết bộ nhớ, hãy đóng bớt tab.');
+  const P = sh.items.map(p => { const b = art.get(p.key), it = lay.items[p.key], rw = p.k % 2 ? it.h : it.w; return { b, k: p.k, x: Math.round((fl ? lay.w - p.x - rw : p.x) * PX), y: Math.round(p.y * PX), w: p.k % 2 ? b.height : b.width, h: p.k % 2 ? b.width : b.height }; });
+  const FX = (x) => fl ? lay.w - x : x, mk = Math.round(MARK * PX), F = Math.round(TEXT * PX), offs = [], cnts = []; let at = 8;
+  await sink.write(new Uint8Array(8));
+  for (let y0 = 0; y0 < H; y0 += BH) {
+    const h = Math.min(BH, H - y0); cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, W, BH); cx.imageSmoothingEnabled = false;
+    for (const q of P) {
+      if (q.y >= y0 + h || q.y + q.h <= y0) continue; const m = [[1, 0, 0, 1, 0, 0], [0, 1, -1, 0, q.w, 0], [-1, 0, 0, -1, q.w, q.h], [0, -1, 1, 0, 0, q.h]][q.k];
+      cx.setTransform(1, 0, 0, 1, q.x, q.y - y0); if (fl) cx.transform(-1, 0, 0, 1, q.w, 0); cx.transform(...m); cx.drawImage(q.b, 0, 0);
+    }
+    cx.setTransform(1, 0, 0, 1, 0, -y0); cx.fillStyle = '#f00';
+    for (const l of sh.lines) for (let i = 1; i < l.length; i++) { const a = Math.round(FX(l[i - 1][0]) * PX), b = Math.round(FX(l[i][0]) * PX), c = Math.round(l[i - 1][1] * PX), d = Math.round(l[i][1] * PX); cx.fillRect(Math.min(a, b) - 2, Math.min(c, d) - 2, Math.abs(a - b) + 4, Math.abs(c - d) + 4); }
+    cx.fillStyle = '#000'; for (const x of [0, W - mk]) for (const y of [0, H - mk]) cx.fillRect(x, y, mk, mk);
+    cx.font = F + 'px Arial, sans-serif'; cx.textBaseline = 'top'; cx.fillText(tag, Math.round((MARK + 3) * PX), Math.round(1.6 * PX));
+    for (const t of sh.labels) cx.fillText(t.text, Math.round((fl ? lay.w - t.x - t.w : t.x) * PX), Math.round((t.y + .6) * PX));
+    const o = new Uint8Array(W * h * ch); toCMYK(cx.getImageData(0, 0, W, h).data, o, ch);
+    if (useLzw) for (let y = 0; y < h; y += 64) { const z = lzw(o.subarray(y * W * ch, Math.min(h, y + 64) * W * ch)); offs.push(at); cnts.push(z.length); await sink.write(z); at += z.length; }
+    else { await sink.write(o); at += o.length; } tick(.15 + .85 * (y0 + h) / H);
+  }
+  for (const b of art.values()) b.close();
+  if (at & 1) { await sink.write(new Uint8Array(1)); at++; }
+  if (at > 4e9) throw Error('Tấm quá lớn cho định dạng TIF.');
+  await sink.write(ifd(at, W, H, ch, useLzw ? 5 : 1, useLzw ? 64 : H, useLzw ? offs : [8], useLzw ? cnts : [W * H * ch]));
+  await sink.head(new Uint8Array([73, 73, 42, 0, at & 255, at >>> 8 & 255, at >>> 16 & 255, at >>> 24 & 255])); await sink.close();
+}
+/* ---- đọc TIF (CMYK, CMYK + Spot, RGB, xám; không nén, LZW, ZIP) ---- */
+async function readTif(buf) {
+  const u = new Uint8Array(buf), d = new DataView(buf), L = u[0] === 73, g2 = (p) => d.getUint16(p, L), g4 = (p) => d.getUint32(p, L), T = {}; if (g2(2) !== 42) throw Error('Không hỗ trợ kiểu TIF này.');
+  const o = g4(4), n = g2(o), SZ = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1 };
+  for (let i = 0; i < n; i++) { const p = o + 2 + i * 12, id = g2(p), t = g2(p + 2), c = g4(p + 4), s = SZ[t] || 1; if (id > 340) continue; const q = c * s <= 4 ? p + 8 : g4(p + 8), v = []; for (let k = 0; k < Math.min(c, 1e6); k++) v.push(t === 3 ? g2(q + k * 2) : t === 4 ? g4(q + k * 4) : t === 5 ? g4(q + k * 8) / (g4(q + k * 8 + 4) || 1) : u[q + k]); T[id] = v; }
+  const W = T[256][0], H = T[257][0], ch = (T[277] || [1])[0], comp = (T[259] || [1])[0], ph = (T[262] || [2])[0], pl = (T[284] || [1])[0], pred = (T[317] || [1])[0], rps = Math.min(H, (T[278] || [H])[0]);
+  if (![1, 5, 8, 32946].includes(comp) || (T[258] || [8]).some(b => b !== 8) || ![0, 1, 2, 5].includes(ph) || !T[273] || W * H > 268e6) throw Error('Kiểu TIF này chưa hỗ trợ. Hãy lưu lại dạng 8 bit, nén LZW hoặc không nén.');
+  const pc = pl === 2 ? 1 : ch, planes = pl === 2 ? ch : 1, A = new Uint8Array(W * H * ch), per = Math.ceil(H / rps);
+  for (let s = 0; s < T[273].length; s++) {
+    const pn = pl === 2 ? (s / per) | 0 : 0, y0 = (s % per) * rps, h = Math.min(rps, H - y0), len = W * h * pc; if (pn >= planes) break; let z = u.subarray(T[273][s], T[273][s] + T[279][s]);
+    if (comp === 5) z = unlzw(z, len); else if (comp !== 1) z = new Uint8Array(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+    if (pred === 2) { z = Uint8Array.from(z); for (let y = 0; y < h; y++) for (let x = pc; x < W * pc; x++) z[y * W * pc + x] += z[y * W * pc + x - pc]; }
+    if (pl === 2) for (let k = 0, b = (y0 * W) * ch + pn; k < len; k++, b += ch) A[b] = z[k]; else A.set(z.subarray(0, len), y0 * W * ch);
+  }
+  const im = new ImageData(W, H), D = im.data, ex = T[338] || []; let m = -1, r = [0, 0, 0];
+  for (let i = 0, a = 0, b = 0; i < W * H; i++, a += ch, b += 4) {
+    if (ph === 5) { const id = A[a] << 24 | A[a + 1] << 16 | A[a + 2] << 8 | A[a + 3]; if (id !== m || !i) { m = id; cmykToRGB(A[a], A[a + 1], A[a + 2], A[a + 3], r, 0); } D[b] = r[0]; D[b + 1] = r[1]; D[b + 2] = r[2]; D[b + 3] = ch > 4 ? 255 - A[a + 4] : 255; }
+    else if (ph === 2) { D[b] = A[a]; D[b + 1] = A[a + 1]; D[b + 2] = A[a + 2]; const al = ch > 3 ? A[a + 3] : 255; D[b + 3] = al; if (ex[0] === 1 && al) for (let k = 0; k < 3; k++) D[b + k] = D[b + k] * 255 / al; }
+    else { D[b] = D[b + 1] = D[b + 2] = ph ? A[a] : 255 - A[a]; D[b + 3] = 255; }
+  }
+  const dpi = T[282] ? T[282][0] * ((T[296] || [2])[0] === 3 ? 2.54 : 1) : null; return { im, dpi };
+}
+/* ---- DXF: mọi tấm cạnh nhau, gốc (0,0) là góc trên trái tấm 1, đơn vị mm ---- */
+function buildDxf(lay, mat, tags) {
+  const o = []; let hd = 0x1000, X = 0; const f = (v) => String(+v.toFixed(4)), W = lay.w, FX = (x) => mat.mirror ? W - x : x;
+  const ent = (t, layer, extra, sub) => o.push('0', t, '5', (hd++).toString(16).toUpperCase(), '330', '17', '100', 'AcDbEntity', '8', layer, ...extra, '100', sub);
+  const poly = (P, layer, close) => { ent('LWPOLYLINE', layer, [], 'AcDbPolyline'); o.push('90', String(P.length), '70', close ? '1' : '0'); for (const [x, y] of P) o.push('10', f(X + x), '20', f(-y)); };
+  const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  const esc = (t) => [...t].map(c => c.charCodeAt(0) < 32 ? ' ' : c).join('');
+  lay.sheets.forEach((sh, i) => {
+    poly(rect(0, 0, W, sh.h), 'KHUNG_TAM', 1);
+    for (const x of [0, W - MARK]) for (const y of [0, sh.h - MARK]) { const r = rect(x, y, MARK, MARK); poly(r, 'DAU_GOC', 1); ent('HATCH', 'DAU_GOC', ['62', '7'], 'AcDbHatch'); o.push('10', '0', '20', '0', '30', '0', '210', '0', '220', '0', '230', '1', '2', 'SOLID', '70', '1', '71', '0', '91', '1', '92', '3', '72', '0', '73', '1', '93', '4'); for (const [a, b] of r) o.push('10', f(X + a), '20', f(-b)); o.push('97', '0', '75', '0', '76', '1', '98', '0'); }
+    for (const p of sh.items) { const it = lay.items[p.key]; for (const r of it.cuts) poly(placeRing(r, p, it).map(([x, y]) => [FX(x), y]), 'CAT', 1); }
+    for (const l of sh.lines) poly(l.map(([x, y]) => [FX(x), y]), 'PHAN_TACH', 0);
+    for (const [t, x, y] of [[tags[i], MARK + 3, 1], ...sh.labels.map(q => [q.text, mat.mirror ? W - q.x - q.w : q.x, q.y])]) { ent('TEXT', 'CHU', [], 'AcDbText'); o.push('10', f(X + x), '20', f(-(y + TEXT * .9)), '30', '0', '40', f(TEXT * .72), '1', esc(t), '100', 'AcDbText'); }
+    X += W + 100;
+  });
+  return DXF.replace('@@ENT@@', () => o.join('\n'));
+}

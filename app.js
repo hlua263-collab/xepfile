@@ -1,0 +1,128 @@
+'use strict';
+const $=i=>document.getElementById(i),el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+const NUM={gap_mm:'Khe giữa 2 nét cắt',print_gap_mm:'Khe giữa 2 vùng in',margin_mm:'Lề khổ',smooth_mm:'Làm mượt nét cắt',join_mm:'Nối mảnh rời cách nhau dưới',min_hole_mm:'Lỗ nhỏ nhất được cắt'};
+const V='1',M={"ply_trang": {"name": "Plywood 3mm phủ trắng", "file": "ply phu trang", "w": 790, "h": 1180, "white": false, "mirror": false}, "mdf": {"name": "MDF", "file": "mdf 3", "w": 790, "h": 1180, "white": false, "mirror": false}, "ply_thuong": {"name": "Plywood 3mm thường", "file": "go thuong 3", "w": 790, "h": 1180, "white": true, "mirror": false}, "basswood": {"name": "Basswood", "file": "bw 3", "w": 890, "h": 890, "white": true, "mirror": false}, "mica": {"name": "Mica", "file": "mica 3", "w": 790, "h": 1180, "white": true, "mirror": true}},DEF={"gap_mm": 2.0, "print_gap_mm": 1.0, "margin_mm": 5.0, "smooth_mm": 0.4, "join_mm": 0.0, "min_hole_mm": 4.0, "rotate": true, "trim": true, "tif_lzw": false, "offsets": {"ply_trang": -2.0, "mdf": -2.0, "ply_thuong": -1.0, "basswood": -1.0, "mica": 1.0}, "download": false};
+let S=structuredClone(DEF),L=null,cur=0,sel=-1,undo=[],busy=false,Z=1,ox=0,oy=0,seq=0;
+let U={mode:'bulk',mat:'ply_trang',size:{},bulk:[],orders:[{code:'',items:[]}],act:0,by:'sets',count:1};
+try{U={...U,...JSON.parse(localStorage.xepfile||'{}')};const s=JSON.parse(localStorage.xepfile_set||'{}');S={...S,...s,offsets:{...S.offsets,...s.offsets}}}catch{}
+const keep=()=>{try{localStorage.xepfile=JSON.stringify(U)}catch{}};
+/* ---- luồng xử lý nền ---- */
+const wk=new Worker('may.js?v='+V),wait=new Map;let wn=0;
+wk.onmessage=({data:d})=>{const w=wait.get(d.n);if(!w)return;if('p' in d)return w.tick?.(d.p,d.m);wait.delete(d.n);d.err?w.no(Error(d.err)):w.ok(d.ok)};
+wk.onerror=()=>{for(const w of wait.values())w.no(Error('Trình duyệt hết bộ nhớ hoặc gặp lỗi. Hãy tải lại trang.'));wait.clear()};
+const run=(cmd,arg,tick)=>new Promise((ok,no)=>{wait.set(++wn,{ok,no,tick});wk.postMessage({n:wn,cmd,arg})});
+const job=(cmd,arg)=>run(cmd,arg,(p,m)=>{$('pg').hidden=false;$('pg').value=p;say(m+'…')});
+const TH={},th=id=>TH[id]??=run('thumb',{id}).then(b=>URL.createObjectURL(b));
+const timg=id=>{const i=el('img',{alt:''});th(id).then(u=>i.src=u,()=>{});return i};
+const say=(t,e)=>{$('msg').textContent=t;$('msg').className='msg'+(e?' err':'')};
+const fmt=n=>(+n).toLocaleString('vi-VN',{maximumFractionDigits:1});
+
+function stale(){if(L){$('ex').disabled=true;say('Danh sách đã đổi. Bấm Xếp file để xếp lại.')}keep()}
+function setBusy(b){busy=b;$('go').disabled=b;$('ex').disabled=b||!L;$('pg').hidden=!b}
+function mats(){$('mats').replaceChildren(...Object.entries(M).map(([k,m])=>{const b=el('button',{className:'mat'+(k==U.mat?' on':'')},el('b',{},m.name),el('em',{},`${m.w} × ${m.h} mm`),el('span',{},(m.mirror?'Lật ngược, ':'')+(m.white?'đổ trắng':'không đổ trắng')),el('em',{},`cắt ${S.offsets[k]>0?'+':''}${fmt(S.offsets[k])} mm`));b.setAttribute('aria-pressed',k==U.mat);b.onclick=()=>{U.mat=k;mats();stale()};return b}));
+ const z=U.size[U.mat]||[M[U.mat].w,M[U.mat].h];$('w').value=z[0];$('h').value=z[1]}
+for(const i of['w','h'])$(i).onchange=()=>{U.size[U.mat]=[+$('w').value||M[U.mat].w,+$('h').value||M[U.mat].h];stale()};
+
+function row(it,arr){const r=it.px[1]/it.px[0],num=(v,f,t,min=1,step='any')=>{const i=el('input',{type:'number',value:v,min,step,title:t});i.setAttribute('aria-label',t+' '+it.name);i.onchange=()=>{const n=+i.value;if(n>=min)f(n);render();stale()};return i};
+ const lp=el('input',{type:'checkbox',checked:!!it.loop});lp.onchange=()=>{it.loop=lp.checked;stale()};
+ const x=el('button',{className:'x',title:'Bỏ hình này',textContent:'×'});x.onclick=()=>{arr.splice(arr.indexOf(it),1);render();stale()};
+ const d=el('div',{className:'it'},timg(it.id),el('div',{className:'n',title:it.name},it.name),x,
+ el('div',{className:'f'},'SL',num(it.qty,n=>it.qty=Math.round(n),'Số lượng',1,1),num(it.w_mm,n=>{it.w_mm=+n.toFixed(2);it.h_mm=+(n*r).toFixed(2)},'Ngang mm',3),'×',num(it.h_mm,n=>{it.h_mm=+n.toFixed(2);it.w_mm=+(n/r).toFixed(2)},'Cao mm',3),'mm',el('label',{title:'Thêm tai có lỗ 3 mm ở đỉnh hình'},lp,'Tai móc')));
+ for(const w of[...(it.warn||[]),...(L?.items[`${it.id}|${it.w_mm}|${+!!it.loop}`]?.warn||L?.items[`${it.id}|${it.w_mm.toFixed(1)}|${+!!it.loop}`]?.warn||[])])d.append(el('div',{className:'w'},w));return d}
+function render(){document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('on',b.dataset.m==U.mode)});const B=U.mode=='bulk';$('bulkset').hidden=!B;$('t2').textContent=B?'2. Hình trong 1 bộ':'2. Các đơn cần làm';
+ $('dhint').textContent=B?'hoặc kéo thả vào đây. Tên file có _SL2 là 2 hình mỗi bộ, _KTDOC12cm là cao 12 cm.':'hoặc kéo thả vào đây. Mỗi thư mục thành 1 đơn, file lẻ vào đơn đang chọn.';
+ if(B)$('list').replaceChildren(...U.bulk.map(i=>row(i,U.bulk)));
+ else{U.act=Math.max(0,Math.min(U.act,U.orders.length-1));$('list').replaceChildren(...U.orders.map((o,n)=>{const c=el('input',{value:o.code,placeholder:'SĐT hoặc mã đơn',maxLength:40});c.oninput=()=>{o.code=c.value;stale()};const x=el('button',{className:'x',textContent:'×',title:'Xoá đơn này'});x.onclick=e=>{e.stopPropagation();U.orders.splice(n,1);if(!U.orders.length)U.orders.push({code:'',items:[]});render();stale()};
+  const d=el('div',{className:'ord'+(n==U.act?' on':'')},el('div',{className:'h'},c,el('span',{className:'mut',style:'white-space:nowrap'},o.items.reduce((a,i)=>a+i.qty,0)+' hình'),x),...o.items.map(i=>row(i,o.items)));d.addEventListener('focusin',()=>pick(n,d));d.addEventListener('pointerdown',()=>pick(n,d));return d}),
+  Object.assign(el('button',{textContent:'+ Thêm đơn'}),{onclick(){U.orders.push({code:'',items:[]});U.act=U.orders.length-1;render();keep()}}))}
+ $('by').value=U.by;$('count').value=U.count;keep()}
+function pick(n,d){U.act=n;document.querySelectorAll('.ord').forEach(q=>q.classList.toggle('on',q==d))}
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{if(U.mode!=b.dataset.m){U.mode=b.dataset.m;render();stale()}});
+$('by').onchange=()=>{U.by=$('by').value;stale()};$('count').onchange=()=>{U.count=Math.max(1,Math.round(+$('count').value||1));$('count').value=U.count;stale()};
+
+/* AI/PDF: vẽ trang đầu ở 300 DPI, nền trong suốt */
+let pdfjs;
+async function toImage(f){if(!/\.(ai|pdf)$/i.test(f.name))return{file:f};
+ const buf=new Uint8Array(await f.arrayBuffer());let doc;
+ try{pdfjs??=await import('./lib/pdf.min.mjs')}catch{throw Error('Không tải được bộ đọc PDF, hãy kiểm tra mạng rồi thử lại.')}
+ const B=new URL('lib/',location.href).href;pdfjs.GlobalWorkerOptions.workerSrc=B+'pdf.worker.min.mjs';
+ const task=pdfjs.getDocument({data:buf,standardFontDataUrl:B+'standard_fonts/',wasmUrl:B+'wasm/',iccUrl:B+'iccs/'});
+ try{doc=await task.promise}catch{throw Error(/\.ai$/i.test(f.name)?'File AI này không kèm PDF. Trong Illustrator hãy lưu lại và bật "Create PDF Compatible File".':'Không đọc được file PDF.')}
+ try{const p=await doc.getPage(1),a=p.getViewport({scale:1}),dpi=Math.min(300,72*12000/Math.max(a.width,a.height),72*Math.sqrt(9e7/(a.width*a.height))),v=p.getViewport({scale:dpi/72}),c=el('canvas',{width:Math.ceil(v.width),height:Math.ceil(v.height)});
+  await p.render({canvas:c,viewport:v,background:'rgba(0,0,0,0)',intent:'print'}).promise;const b=await new Promise(r=>c.toBlob(r));c.width=0;if(!b)throw Error('Trang PDF quá lớn.');return{file:b,dpi}}finally{task.destroy()}}
+const OK=/\.(png|jpe?g|webp|bmp|tiff?|ai|pdf)$/i;
+async function addFiles(list){list=list.filter(f=>OK.test(f.f.name));if(!list.length){$('up').textContent='Không có file phù hợp (PNG, JPG, TIF, AI, PDF).';return}
+ const errs=[],B=U.mode=='bulk',tgt=U.orders[U.act];let n=0;const made={};
+ if(B&&list[0].dir){const m=list[0].dir.match(/_SL(\d+)/i);if(m){U.count=+m[1];U.by='sets'}}
+ for(const {f,dir} of list){$('up').textContent=`Đang đọc ${++n}/${list.length}: ${f.name}`;
+  try{const it=await run('addItem',{...await toImage(f),name:f.name,keepBg:$('keep').checked});if(B)U.bulk.push(it);else if(dir){if(!made[dir]){made[dir]={code:dir,items:[]};U.orders=U.orders.filter(o=>o.items.length||o.code);U.orders.push(made[dir]);U.act=U.orders.length-1}made[dir].items.push(it)}else{if(!U.orders.includes(tgt))U.orders.push(tgt);tgt.items.push(it)}render()}catch(e){errs.push(f.name+': '+e.message)}}
+ $('up').textContent=errs.length?errs.join(' · '):`Đã thêm ${list.length} hình.`;$('up').style.color=errs.length?'var(--bad)':'';stale()}
+$('pf').onclick=()=>$('ff').click();$('pd').onclick=()=>$('fd').click();
+$('ff').onchange=e=>{addFiles([...e.target.files].map(f=>({f,dir:''})));e.target.value=''};
+$('fd').onchange=e=>{addFiles([...e.target.files].map(f=>({f,dir:f.webkitRelativePath.split('/').at(-2)||''})));e.target.value=''};
+const walk=async(en,dir)=>{if(en.isFile)return[{f:await new Promise((r,j)=>en.file(r,j)),dir}];const rd=en.createReader(),out=[];for(;;){const b=await new Promise((r,j)=>rd.readEntries(r,j));if(!b.length)break;for(const q of b)out.push(...await walk(q,en.name))}return out};
+addEventListener('dragover',e=>{e.preventDefault();$('drop').classList.add('over')});addEventListener('dragleave',e=>{if(!e.relatedTarget)$('drop').classList.remove('over')});
+addEventListener('drop',async e=>{e.preventDefault();$('drop').classList.remove('over');const en=[...e.dataTransfer.items].map(i=>i.webkitGetAsEntry?.()).filter(Boolean),out=[];for(const q of en)out.push(...await walk(q,''));addFiles(out)});
+
+$('go').onclick=async()=>{if(busy)return;const cl=a=>a.map(i=>({id:i.id,name:i.name,px:i.px,qty:i.qty,w_mm:i.w_mm,loop:!!i.loop}));setBusy(true);
+ try{L=await job('build',{mat:M[U.mat],s:S,req:{mode:U.mode,material:U.mat,w:+$('w').value,h:+$('h').value,items:cl(U.bulk),by:U.by,count:U.count,orders:U.orders.map(o=>({code:o.code,items:cl(o.items)}))}});
+  cur=0;sel=-1;undo=[];$('name').value=L.name;$('vm').checked=false;render();fit();info();setBusy(false);say([...L.notes,L.sets?`Tổng ${L.sets} bộ.`:'',`Xếp xong trong ${fmt(L.seconds)} giây.`].filter(Boolean).join(' '))}
+ catch(e){setBusy(false);$('ex').disabled=true;say(e.message,1)}};
+/* ---- nơi lưu ---- */
+let DIR=null;const idb=(m,fn)=>new Promise((ok,no)=>{const r=indexedDB.open('xepfile',1);r.onerror=no;r.onsuccess=()=>{const t=r.result.transaction('khac',m),q=fn(t.objectStore('khac'));t.oncomplete=()=>{r.result.close();ok(q.result)};t.onerror=no}});
+const canDir=()=>!!window.showDirectoryPicker&&!S.download;
+async function pickDir(){DIR=await showDirectoryPicker({id:'xepfile',mode:'readwrite'});await idb('readwrite',s=>s.put(DIR,'dir')).catch(()=>{})}
+async function outDir(){if(!canDir())return null;if(!DIR)await pickDir();if(await DIR.queryPermission({mode:'readwrite'})!='granted'&&await DIR.requestPermission({mode:'readwrite'})!='granted')throw Error('Trang chưa được phép ghi vào thư mục đã chọn.');return DIR}
+$('ex').onclick=async()=>{if(busy||!L)return;setBusy(true);try{const dir=await outDir();await saving;const r=await job('exportAll',{id:L.id,name:$('name').value,mat:M[L.material],lzw:S.tif_lzw,dir});
+ for(const f of r.files)if(f.blob){const a=el('a',{href:URL.createObjectURL(f.blob),download:f.name});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),12e4);await new Promise(q=>setTimeout(q,400))}
+ try{const H=JSON.parse(localStorage.xepfile_his||'[]');H.unshift({t:Date.now(),name:r.files[0].name.replace(/ - file cat\.dxf$/,''),tif:r.files.length-1,dir:r.folder||'Mục Tải xuống'});localStorage.xepfile_his=JSON.stringify(H.slice(0,200))}catch{}
+ say('Đã xuất vào '+(r.folder||'mục Tải xuống')+': '+r.files.map(f=>`${f.name} (${fmt(f.mb)} MB)`).join(', '))}
+ catch(e){say(e.name=='AbortError'?'Chưa chọn thư mục nên chưa xuất.':e.name=='NotFoundError'?(DIR=null,'Thư mục đã chọn không còn. Bấm Xuất lại để chọn thư mục khác.'):e.message,1)}setBusy(false)};
+
+/* ---- bản xếp ---- */
+const cv=$('cv'),cx=cv.getContext('2d'),im={};
+const img=id=>{if(!im[id]){im[id]=new Image;im[id].onload=draw;const i=im[id];th(id).then(u=>i.src=u,()=>{})}return im[id]};
+function info(){const s=L?.sheets[cur];$('empty').hidden=!!L;$('lm').hidden=!L||!M[L.material].mirror;if(!s)return;
+ $('sheets').replaceChildren(...L.sheets.map((q,i)=>{const b=el('button',{className:(i==cur?'on ':'')+(q.bad.length?'bad':''),textContent:`Tấm ${i+1}`+(q.copies>1?` × ${q.copies}`:'')});b.onclick=()=>{cur=i;sel=-1;fit();info()};return b}));
+ $('stat').textContent=`${s.items.length} hình · ${fmt(L.w)} × ${fmt(s.h)} mm · phủ ${fmt(s.cover)}%`+(s.gap!=null?` · khe nhỏ nhất ${fmt(s.gap)} mm`:'');if(s.bad.length)say('Có hình chạm nhau, đè ô góc hoặc ra ngoài khổ (viền đỏ). Kéo ra rồi mới xuất được.',1)}
+function fit(){if(!L)return;const r=$('stage').getBoundingClientRect(),s=L.sheets[cur];Z=Math.min((r.width-50)/L.w,(r.height-50)/s.h);ox=(r.width-L.w*Z)/2;oy=(r.height-s.h*Z)/2;draw()}
+const bx=p=>{const i=L.items[p.key];return p.k%2?[i.h,i.w]:[i.w,i.h]};
+function draw(){const r=$('stage').getBoundingClientRect(),d=devicePixelRatio||1;if(cv.width!=Math.round(r.width*d)||cv.height!=Math.round(r.height*d)){cv.width=Math.round(r.width*d);cv.height=Math.round(r.height*d);cv.style.width=r.width+'px';cv.style.height=r.height+'px'}
+ cx.setTransform(d,0,0,d,0,0);cx.clearRect(0,0,r.width,r.height);if(!L)return;const s=L.sheets[cur],m=M[L.material],W=$('vw').checked,fl=m.mirror&&$('vm').checked;
+ cx.translate(ox,oy);cx.scale(Z,Z);cx.fillStyle=W?'#6b6f6d':{ply_trang:'#fff',mdf:'#fff',ply_thuong:'#ecd2a6',basswood:'#f2e0c2',mica:'#e9f1f3'}[L.material];cx.fillRect(0,0,L.w,s.h);
+ cx.save();if(fl){cx.translate(L.w,0);cx.scale(-1,1)}
+ s.items.forEach((p,n)=>{const i=L.items[p.key];cx.save();cx.translate(p.x,p.y);if(p.k==1){cx.translate(i.h,0);cx.rotate(Math.PI/2)}if(p.k==2){cx.translate(i.w,i.h);cx.rotate(Math.PI)}if(p.k==3){cx.translate(0,i.w);cx.rotate(-Math.PI/2)}
+  const pa=R=>{const q=new Path2D;for(const g of R){g.forEach((v,j)=>j?q.lineTo(...v):q.moveTo(...v));q.closePath()}return q};i.C??=pa(i.cuts);i.P??=pa(i.print);
+  if(W){if(m.white){cx.fillStyle='#fff';cx.fill(i.P,'evenodd')}}else{const g=img(i.id);if(g.complete&&g.naturalWidth)cx.drawImage(g,0,0,i.w,i.h)}
+  const bad=s.bad.includes(n);if($('vc').checked||bad||n==sel){cx.lineWidth=(bad||n==sel?2.4:1.1)/Z;cx.strokeStyle=bad?'#d32020':n==sel?'#1273d6':'#e0148c';cx.stroke(i.C)}cx.restore()});
+ cx.strokeStyle='#d32020';cx.lineWidth=1.2/Z;for(const l of s.lines){cx.beginPath();l.forEach((v,j)=>j?cx.lineTo(...v):cx.moveTo(...v));cx.stroke()}cx.restore();
+ cx.fillStyle='#111';for(const x of[0,L.w-10])for(const y of[0,s.h-10])cx.fillRect(x,y,10,10);cx.font='7px Arial';cx.textBaseline='top';const tg='goc'+(L.sheets.length>1?'   tam '+(cur+1):'')+(s.copies>1?` (in ${s.copies} tam)`:'');
+ cx.fillText(tg,m.mirror&&!fl?L.w-13-cx.measureText(tg).width:13,1);for(const t of s.labels)cx.fillText(t.text,fl?L.w-t.x-t.w:t.x,t.y)}
+const pos=e=>{const r=cv.getBoundingClientRect();let x=(e.clientX-r.left-ox)/Z;if(M[L.material].mirror&&$('vm').checked)x=L.w-x;return[x,(e.clientY-r.top-oy)/Z]};
+const snap=()=>{undo.push(JSON.stringify(L.sheets.map(s=>s.items)));if(undo.length>60)undo.shift()};
+let saving=Promise.resolve();
+function sync(){const n=++seq,id=L.id,body={id,sheets:L.sheets.map(s=>s.items)};$('ex').disabled=true;saving=saving.then(()=>n==seq?run('update',body):null).then(r=>{if(!r||n!=seq||L.id!=id)return;L.sheets=r.sheets;say('');info();draw();$('ex').disabled=busy}).catch(e=>say(e.message,1))}
+let g=null;
+cv.onpointerdown=e=>{if(!L||busy)return;cv.focus();cv.setPointerCapture(e.pointerId);const [x,y]=pos(e),s=L.sheets[cur];let h=-1;for(let n=s.items.length-1;n>=0;n--){const p=s.items[n],b=bx(p);if(x>=p.x&&y>=p.y&&x<=p.x+b[0]&&y<=p.y+b[1]){h=n;break}}
+ if(e.button==1||e.button==2)h=-1;sel=h;g=h<0?{pan:[e.clientX-ox,e.clientY-oy]}:{n:h,dx:x-s.items[h].x,dy:y-s.items[h].y,mv:0};draw()};
+cv.onpointermove=e=>{if(!g)return;if(g.pan){ox=e.clientX-g.pan[0];oy=e.clientY-g.pan[1]}else{if(!g.mv){if(Math.abs(e.movementX)+Math.abs(e.movementY)<1)return;snap();g.mv=1}const [x,y]=pos(e),p=L.sheets[cur].items[g.n];p.x=+(x-g.dx).toFixed(2);p.y=+(y-g.dy).toFixed(2)}draw()};
+cv.onpointerup=cv.onpointercancel=()=>{if(g?.mv)sync();g=null};cv.oncontextmenu=e=>e.preventDefault();cv.ondblclick=()=>{if(sel<0)fit()};
+cv.addEventListener('wheel',e=>{if(!L)return;e.preventDefault();const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,k=Math.max(.1,Math.min(30,Z*Math.exp(-e.deltaY/600)))/Z;ox=x-(x-ox)*k;oy=y-(y-oy)*k;Z*=k;draw()},{passive:false});
+cv.onkeydown=e=>{if(!L||busy)return;const A=L.sheets[cur].items,p=A[sel];if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()=='z'){const u=undo.pop();if(u){JSON.parse(u).forEach((q,i)=>L.sheets[i].items=q);sel=-1;draw();sync()}e.preventDefault();return}
+ if(!p||e.ctrlKey)return;const st=e.shiftKey?5:.5,mv={ArrowLeft:[-st,0],ArrowRight:[st,0],ArrowUp:[0,-st],ArrowDown:[0,st]}[e.key];
+ if(mv){snap();p.x=+(p.x+mv[0]*(M[L.material].mirror&&$('vm').checked?-1:1)).toFixed(2);p.y=+(p.y+mv[1]).toFixed(2)}else if(e.key.toLowerCase()=='r'){snap();const b=bx(p);p.k=(p.k+1)%4;const c=bx(p);p.x+=(b[0]-c[0])/2;p.y+=(b[1]-c[1])/2}else if(e.key=='Delete'){snap();A.splice(sel,1);sel=-1}else return;e.preventDefault();L.sheets[cur].bad=[];draw();sync()};
+for(const i of['vw','vm','vc'])$(i).onchange=draw;new ResizeObserver(()=>{L?fit():draw()}).observe($('stage'));
+
+/* ---- hộp thoại ---- */
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+const FL=['rotate','trim','tif_lzw','download'],dirRow=()=>{$('dirrow').hidden=!window.showDirectoryPicker||$('s_download').checked;$('dirname').textContent=DIR?.name||'chưa chọn, sẽ hỏi khi xuất'};$('s_download').onchange=dirRow;$('bdir').onclick=()=>pickDir().then(dirRow,e=>{if(e.name!='AbortError')alert(e.message)});
+$('bset').onclick=()=>{const f=(l,id,v)=>el('label',{className:'f'},l,el('input',{type:'number',step:'any',id,value:v}));$('offs').replaceChildren(...Object.entries(M).map(([k,m])=>f(m.name,'o_'+k,S.offsets[k])));$('nums').replaceChildren(...Object.entries(NUM).map(([k,l])=>f(l+' (mm)','s_'+k,S[k])));for(const k of FL)$('s_'+k).checked=S[k];dirRow();$('dset').showModal()};
+const LIM={gap_mm:[0,50],print_gap_mm:[0,50],margin_mm:[0,50],smooth_mm:[0,5],join_mm:[0,30],min_hole_mm:[0,200]},cap=(v,a,b,d)=>v!==''&&isFinite(v)?Math.max(a,Math.min(b,+v)):d;
+$('sok').onclick=()=>{const n={offsets:{}};for(const k in M)n.offsets[k]=cap($('o_'+k).value,-10,10,S.offsets[k]);for(const k in NUM)n[k]=cap($('s_'+k).value,...LIM[k],S[k]);for(const k of FL)n[k]=$('s_'+k).checked;const old=JSON.stringify({...S,download:0,tif_lzw:0});S={...S,...n};try{localStorage.xepfile_set=JSON.stringify(S)}catch{}$('dset').close();mats();if(JSON.stringify({...S,download:0,tif_lzw:0})!=old)stale()};
+$('bhis').onclick=()=>{let h=[];try{h=JSON.parse(localStorage.xepfile_his||'[]')}catch{}$('his').replaceChildren(...(h.length?h.map(x=>el('div',{className:'hi'},el('span',{className:'mut'},new Date(x.t).toLocaleDateString('vi-VN')),el('span',{},el('b',{},x.name),el('br'),el('span',{className:'mut'},x.dir)),el('span',{className:'mut'},x.tif+' file in'))):[el('p',{className:'mut'},'Chưa xuất file nào.')]));$('dhis').showModal()};
+addEventListener('beforeunload',e=>{if(busy)e.preventDefault()});
+(async()=>{if(!M[U.mat])U.mat='ply_trang';mats();render();draw();
+ if(!window.OffscreenCanvas||!window.indexedDB)return say('Trình duyệt này không hỗ trợ. Hãy dùng Chrome hoặc Edge bản mới.',1);
+ const free=!navigator.locks||await new Promise(r=>navigator.locks.request('xepfile',{ifAvailable:true},l=>{r(!!l);return l?new Promise(()=>{}):null}));
+ if(!free)return say('Trang đang mở ở một tab khác. Hãy chỉ dùng một tab để danh sách hình không bị ghi đè.',1);
+ try{const all=[...U.bulk,...U.orders.flatMap(o=>o.items)],n=all.length,have=new Set(await run('prune',{keep:all.map(i=>i.id)})),ok=i=>have.has(i.id);U.bulk=U.bulk.filter(ok);for(const o of U.orders)o.items=o.items.filter(ok);if(have.size<new Set(all.map(i=>i.id)).size)say('Một số hình cũ không còn trong trình duyệt, hãy thêm lại.',1);render();DIR=await idb('readonly',s=>s.get('dir'))||null;navigator.storage?.persist?.()}catch(e){say(e.message||'Trình duyệt chặn lưu trữ.',1)}})();
