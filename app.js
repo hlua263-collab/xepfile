@@ -1,9 +1,9 @@
 'use strict';
 const $=i=>document.getElementById(i),el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
 const NUM={gap_mm:'Khe giữa 2 nét cắt',print_gap_mm:'Khe giữa 2 vùng in',margin_mm:'Lề khổ',smooth_mm:'Làm mượt nét cắt',join_mm:'Nối mảnh rời cách nhau dưới',min_hole_mm:'Lỗ nhỏ nhất được cắt'};
-const V='2',M={"ply_trang": {"name": "Plywood 3mm phủ trắng", "file": "ply phu trang", "w": 790, "h": 1180, "white": false, "mirror": false}, "ply_thuong": {"name": "Plywood 3mm thường", "file": "go thuong 3", "w": 790, "h": 1180, "white": true, "mirror": false}, "basswood": {"name": "Basswood", "file": "bw 3", "w": 890, "h": 890, "white": true, "mirror": false}, "mica": {"name": "Mica", "file": "mica 3", "w": 790, "h": 1180, "white": true, "mirror": true}},DEF={"gap_mm": 2.0, "print_gap_mm": 1.0, "margin_mm": 5.0, "smooth_mm": 0.4, "join_mm": 0.0, "min_hole_mm": 4.0, "rotate": true, "trim": true, "tif_lzw": false, "offsets": {"ply_trang": -2.0, "ply_thuong": -1.0, "basswood": -1.0, "mica": 1.0}, "download": false};
+const V='3',M={"ply_trang": {"name": "Plywood 3mm phủ trắng", "file": "ply phu trang", "w": 1180, "h": 790, "white": false, "mirror": false}, "ply_thuong": {"name": "Plywood 3mm thường", "file": "go thuong 3", "w": 1180, "h": 790, "white": true, "mirror": false}, "basswood": {"name": "Basswood", "file": "bw 3", "w": 890, "h": 890, "white": true, "mirror": false}, "mica": {"name": "Mica", "file": "mica 3", "w": 1180, "h": 790, "white": true, "mirror": true}},DEF={"gap_mm": 2.0, "print_gap_mm": 1.0, "margin_mm": 5.0, "smooth_mm": 0.4, "join_mm": 0.0, "min_hole_mm": 4.0, "rotate": true, "trim": true, "tif_lzw": false, "offsets": {"ply_trang": -2.0, "ply_thuong": -1.0, "basswood": -1.0, "mica": 1.0}, "download": false};
 let S=structuredClone(DEF),L=null,cur=0,sel=-1,undo=[],busy=false,Z=1,ox=0,oy=0,seq=0;
-let U={mode:'bulk',mat:'ply_trang',size:{},bulk:[],orders:[{code:'',items:[]}],act:0,by:'sets',count:1};
+let U={mode:'bulk',mat:'ply_trang',kho:{},bulk:[],orders:[{code:'',items:[]}],act:0,by:'sets',count:1};
 try{U={...U,...JSON.parse(localStorage.xepfile||'{}')};const s=JSON.parse(localStorage.xepfile_set||'{}');S={...S,...s,offsets:{...S.offsets,...s.offsets}}}catch{}
 const keep=()=>{try{localStorage.xepfile=JSON.stringify(U)}catch{}};
 /* ---- luồng xử lý nền ---- */
@@ -20,8 +20,10 @@ const fmt=n=>(+n).toLocaleString('vi-VN',{maximumFractionDigits:1});
 function stale(){if(L){$('ex').disabled=true;say('Danh sách đã đổi. Bấm Xếp file để xếp lại.')}keep()}
 function setBusy(b){busy=b;$('go').disabled=b;$('ex').disabled=b||!L;$('pg').hidden=!b}
 function mats(){$('mats').replaceChildren(...Object.entries(M).map(([k,m])=>{const b=el('button',{className:'mat'+(k==U.mat?' on':'')},el('b',{},m.name),el('em',{},`${m.w} × ${m.h} mm`),el('span',{},(m.mirror?'Lật ngược, ':'')+(m.white?'đổ trắng':'không đổ trắng')),el('em',{},`cắt ${S.offsets[k]>0?'+':''}${fmt(S.offsets[k])} mm`));b.setAttribute('aria-pressed',k==U.mat);b.onclick=()=>{U.mat=k;mats();stale()};return b}));
- const z=U.size[U.mat]||[M[U.mat].w,M[U.mat].h];$('w').value=z[0];$('h').value=z[1]}
-for(const i of['w','h'])$(i).onchange=()=>{U.size[U.mat]=[+$('w').value||M[U.mat].w,+$('h').value||M[U.mat].h];stale()};
+ const m=M[U.mat],k=U.kho[U.mat],z=k||[m.w,m.h];$('sz').options[0].textContent=`Mặc định: ngang ${m.w} × dọc ${m.h} mm`;$('sz').value=k?'own':'std';$('own').hidden=!k;$('w').value=z[0];$('h').value=z[1]}
+$('sz').onchange=()=>{if($('sz').value=='own')U.kho[U.mat]=[M[U.mat].w,M[U.mat].h];else delete U.kho[U.mat];mats();stale();if(U.kho[U.mat])$('w').select()};
+const side=(i,d)=>{const e=$(i),v=+e.value;return v?Math.max(+e.min,Math.min(+e.max,v)):d};
+for(const i of['w','h'])$(i).onchange=()=>{U.kho[U.mat]=[side('w',M[U.mat].w),side('h',M[U.mat].h)];mats();stale()};
 
 function row(it,arr){const r=it.px[1]/it.px[0],num=(v,f,t,min=1,step='any')=>{const i=el('input',{type:'number',value:v,min,step,title:t});i.setAttribute('aria-label',t+' '+it.name);i.onchange=()=>{const n=+i.value;if(n>=min)f(n);render();stale()};return i};
  const lp=el('input',{type:'checkbox',checked:!!it.loop});lp.onchange=()=>{it.loop=lp.checked;stale()};
@@ -89,7 +91,7 @@ function fit(){if(!L)return;const r=$('stage').getBoundingClientRect(),s=L.sheet
 const bx=p=>{const i=L.items[p.key];return p.k%2?[i.h,i.w]:[i.w,i.h]};
 function draw(){const r=$('stage').getBoundingClientRect(),d=devicePixelRatio||1;if(cv.width!=Math.round(r.width*d)||cv.height!=Math.round(r.height*d)){cv.width=Math.round(r.width*d);cv.height=Math.round(r.height*d);cv.style.width=r.width+'px';cv.style.height=r.height+'px'}
  cx.setTransform(d,0,0,d,0,0);cx.clearRect(0,0,r.width,r.height);if(!L)return;const s=L.sheets[cur],m=M[L.material],W=$('vw').checked,fl=m.mirror&&$('vm').checked;
- cx.translate(ox,oy);cx.scale(Z,Z);cx.fillStyle=W?'#6b6f6d':{ply_trang:'#fff',mdf:'#fff',ply_thuong:'#ecd2a6',basswood:'#f2e0c2',mica:'#e9f1f3'}[L.material];cx.fillRect(0,0,L.w,s.h);
+ cx.translate(ox,oy);cx.scale(Z,Z);cx.fillStyle=W?'#6b6f6d':{ply_trang:'#fff',ply_thuong:'#ecd2a6',basswood:'#f2e0c2',mica:'#e9f1f3'}[L.material];cx.fillRect(0,0,L.w,s.h);
  cx.save();if(fl){cx.translate(L.w,0);cx.scale(-1,1)}
  s.items.forEach((p,n)=>{const i=L.items[p.key];cx.save();cx.translate(p.x,p.y);if(p.k==1){cx.translate(i.h,0);cx.rotate(Math.PI/2)}if(p.k==2){cx.translate(i.w,i.h);cx.rotate(Math.PI)}if(p.k==3){cx.translate(0,i.w);cx.rotate(-Math.PI/2)}
   const pa=R=>{const q=new Path2D;for(const g of R){g.forEach((v,j)=>j?q.lineTo(...v):q.moveTo(...v));q.closePath()}return q};i.C??=pa(i.cuts);i.P??=pa(i.print);

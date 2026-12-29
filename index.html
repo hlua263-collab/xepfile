@@ -58,7 +58,8 @@ dialog{border:0;border-radius:12px;padding:18px 20px;width:min(720px,92vw);max-h
  <div class="r"><button id="bset">Thông số</button><button id="bhis">Đã xuất</button></div></header>
 <aside>
  <section><h2>1. Vật liệu</h2><div class="mats" id="mats"></div>
-  <div class="row" style="margin-top:8px"><label class="f">Ngang (mm)<input type="number" id="w" min="100" max="1300"></label><label class="f">Dọc (mm)<input type="number" id="h" min="100" max="3000"></label></div></section>
+  <label class="f" style="margin-top:10px">Khổ tấm<select id="sz"><option value="std"></option><option value="own">Tự nhập kích thước</option></select></label>
+  <div class="row" id="own" style="margin-top:8px"><label class="f">Ngang (mm)<input type="number" id="w" min="100" max="1300"></label><label class="f">Dọc (mm)<input type="number" id="h" min="100" max="3000"></label></div></section>
  <section><h2 id="t2">2. Hình</h2>
   <div class="drop" id="drop"><button id="pf">Chọn file</button><button id="pd">Chọn thư mục</button><div id="dhint"></div></div>
   <input type="file" id="ff" multiple hidden accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.ai,.pdf"><input type="file" id="fd" webkitdirectory hidden>
@@ -83,4 +84,4 @@ dialog{border:0;border-radius:12px;padding:18px 20px;width:min(720px,92vw);max-h
  <div class="row" id="dirrow"><span style="flex:1">Thư mục xuất file: <b id="dirname"></b></span><button id="bdir">Đổi thư mục</button></div>
  <div class="row" style="margin-top:14px;justify-content:flex-end"><button data-close>Đóng</button><button class="p" id="sok">Lưu</button></div></dialog>
 <dialog id="dhis"><div class="row"><h2 style="font-size:17px;flex:1">Đã xuất</h2><button data-close>Đóng</button></div><div id="his"></div></dialog>
-<script src="app.js?v=2"></script></body></html>
+<script src="app.js?v=3"></script></body></html>
