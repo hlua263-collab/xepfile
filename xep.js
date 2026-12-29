@@ -29,6 +29,7 @@ class Free {                             // bản đồ bit các chỗ còn đ�
     }
   }
   at(x, y) { return this.ok && x >= 0 && y >= 0 && x < this.c && y < this.r && (this.b[y * this.n + (x >> 5)] >>> (x & 31) & 1) === 1; }
+  findCol() { if (!this.ok) return null; for (let w = 0; w < this.n; w++) { let v = 0; for (let k = w; k < this.b.length; k += this.n) v |= this.b[k]; if (v) { const b = v & -v; for (let y = 0; y < this.r; y++) if (this.b[y * this.n + w] & b) return [w * 32 + 31 - Math.clz32(b), y]; } } return null; }
   find() { if (!this.ok) return null; for (; this.y < this.r; this.y++) { const o = this.y * this.n; for (let w = 0; w < this.n; w++) { const v = this.b[o + w]; if (v) return [w * 32 + 31 - Math.clz32(v & -v), this.y]; } } return null; }
 }
 class Sheet {
@@ -152,7 +153,7 @@ function nudge(us, rnd, many, rotate) {
   else { const n = 1 + Math.floor(rnd() * Math.min(8, q.length)), z = Math.floor(rnd() * (own ? 5 : 3)); for (let i = a; i < Math.min(q.length, a + n); i++) q[i] = { ...q[i], pref: PREF[z] || q[i].own || ALL }; }
   return q;
 }
-const FIND_MS = 12000, TIGHT_MS = 7000;     // thời gian tìm thêm tối đa
+const TIGHT_MS = 7000;     // thời gian tìm thêm tối đa
 /* góc hợp nhất của từng loại hình -> u.own */
 function ownAngles(units, w, h, m, rotate, ms) {
   const K = [...new Map(units.map(u => [u.key, u])).values()], own = new Map(); if (!rotate || K.length > 40) return own; const W = Math.floor((w - 2 * m) / RES), H = Math.floor((h - 2 * m) / RES);
@@ -196,8 +197,46 @@ function oneSheet(us, w, h, m, blocks, p, rotate, flip, limit = 1e15) {
   for (const u of us) if (dead.has(u.key) || !placeOne(s, u, p, 0, !rotate, flip)) { dead.add(u.key); lost += Math.max(u.area, .01); if (lost > limit) break; }
   return [lost, s];
 }
+/* ---- xếp gọn hàng: hình cùng cỡ thành ô thẳng cột hoặc thẳng hàng, cỡ lớn trước, cỡ nhỏ vào phần còn lại ---- */
+function trimAngle(u) {                  // góc cho khung bao nhỏ nhất, hình thoi thành vuông
+  const B = (a) => { const t = turn(a / 90, u.w, u.h); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const r of u.outer) for (const [x, y] of r) { const X = x * t.c - y * t.s, Y = x * t.s + y * t.c; if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y; } return [x1 - x0, y1 - y0]; };
+  let best = 0, [bw, bh] = B(0), m = bw * bh * .96; for (let a = 1; a < 90; a++) { const [w, h] = B(a); if (w * h < m) { m = w * h; best = a; } } [bw, bh] = B(best); return { a: best, w: bw, h: bh };
+}
+function neatClasses(us) {
+  const K = [...new Map(us.map(u => [u.key, u])).values()].map(u => ({ u, ...trimAngle(u) })), C = []; for (const k of K) { k.big = Math.max(k.w, k.h); k.small = Math.min(k.w, k.h); } K.sort((a, b) => b.w * b.h - a.w * a.h);
+  for (const k of K) { const c = C.find(c => Math.abs(c[0].big - k.big) < .1 * c[0].big && Math.abs(c[0].small - k.small) < .1 * c[0].small); c ? c.push(k) : C.push([k]); } return C.map(c => { for (const k of c) k.n = us.filter(u => u.key === k.u.key).length; return c; });
+}
+/* mode 0: ô bằng nhau cho cả cỡ, 1: khung bao từng hình, 2: theo đường viền */
+function neatCells(C, mode, rotate) {
+  return C.map(c => [0, 1].map(o => { if (o && !rotate) return null; const q = c.map(k => { const lie = k.w >= k.h, a = !rotate ? 0 : k.a + ((lie ? 0 : 90) + o * 90), t = stampOf(k.u, a); return { u: k.u, n: k.n, a, t }; }), W = Math.max(...q.map(v => v.t.w)), H = Math.max(...q.map(v => v.t.h));
+    return q.map(v => { if (mode === 2) return { ...v, box: v.t, real: v.t, dx: 0, dy: 0 }; const cw = mode ? v.t.w : W, ch = mode ? v.t.h : H, dx = (cw - v.t.w) >> 1, dy = (ch - v.t.h) >> 1, rows = Array.from({ length: ch }, (_, j) => (v.t.rows[j - dy] || []).map(x => x + dx)); return { ...v, box: rectStamp(cw, ch), real: { w: cw, h: ch, rows, ox: 0, oy: 0 }, dx, dy }; }); }));
+}
+/* plan: mỗi cỡ [hướng nằm 0/1, theo cột?, số hình đầu dùng hướng đó] */
+function neatLay(cells, plan, w, h, m, blocks) {
+  const s = blank(w, h, m, blocks, false), base = s.solid.slice(), maps = new Map(), done = [];
+  const map = (c) => { let f = maps.get(c.box); if (!f) { f = new Free(s.W, s.H, c.real); for (const q of base) f.block(...q); f.t = c.box; for (const q of done) f.block(...q); maps.set(c.box, f); } return f; };
+  for (let i = 0; i < cells.length; i++) {
+    const [o, col, p] = plan[i]; let z = 0;
+    for (let k = 0; k < cells[i][0].length; k++) for (let n = 0; n < cells[i][0][k].n; n++, z++) {
+      const c = (cells[i][z < p ? o : 1 - o] || cells[i][0])[k], f = map(c); f.y = 0; const q = col ? f.findCol() : f.find(); if (!q) return null; const [x, y] = q; done.push([c.box, x, y]); for (const g of maps.values()) g.block(c.box, x, y); putAt(s, c.u, c.a, x + c.dx, y + c.dy, 0, false);
+    }
+    maps.clear();
+  }
+  return s;
+}
+/* xếp gọn hết us vào 1 tấm, lấy bản ngắn nhất; null nếu không vừa */
+function neat(us, w, h, m, blocks, rotate, ms = 2500, any = false) {
+  const t0 = Date.now(), C = neatClasses(us); if (us.length > 300 || C.length > 5) return null; let best = null, low = 1e9; const N = C[0].reduce((a, k) => a + k.n, 0);
+  for (const mode of [0, 1, 2]) {
+    const cells = neatCells(C, mode, rotate), opts = C.map((c, i) => { const r = []; if (i > 2) return [[0, 0, 1e9]]; for (const o of rotate ? [0, 1] : [0]) for (const col of [1, 0]) { r.push([o, col, 1e9]); if (!i && rotate && N <= 40) for (let p = 1; p < N; p++) r.push([o, col, p]); } return r; });
+    let all = [[]]; for (const o of opts) all = all.flatMap(a => o.map(q => [...a, q])); all.sort((a, b) => (a[0][2] < 1e9) - (b[0][2] < 1e9));
+    for (const plan of all) { if (Date.now() - t0 > ms * (mode + 1) / 3) break; tidy(); const s = neatLay(cells, plan, w, h, m, blocks); if (s && s.bottom() < low - 1) { best = s; low = s.bottom(); if (any) return s; } }
+    if (best) return best;
+  }
+  return best;
+}
 /* số bộ nhiều nhất vừa 1 tấm: dò nhanh, thử mọi kiểu hàng và cột, rồi tìm thêm bằng cách đổi dần */
-function maxSets(set, w, h, m, blocks, rotate, limit, tick = () => { }) {
+function maxSets(set, w, h, m, blocks, rotate, limit, tick = () => { }, FIND_MS = 12000) {
   const A = set.reduce((a, u) => a + u.area, 0), full = Math.max(1, Math.floor((w - 2 * m) * (h - 2 * m) / Math.max(A, 1))), cap = Math.min(limit, full), t0 = Date.now(), kinds = manyOf(set), many = kinds > 1; let best = 0, sheet = null, pool = [];
   const seq = (n, f) => { const us = []; for (let q = 0; q < n; q++) us.push(...set); return sorted(us, f); }, fit = (n, [f, p, flip], lim) => oneSheet(p[1] ? seq(n, f) : withOwn(seq(n, f), own, true), w, h, m, blocks, p[1] ? p : [p[0], ALL], rotate, flip, lim);
   { const P = [SORTS[0], POL[0], false]; let hi = cap + 1, n = cap === limit ? cap : (cap + 1) >> 1 || 1; while (hi - best > 1) { const [lost, s] = fit(n, P, 0); if (lost) hi = n; else { best = n; sheet = s; } n = (best + hi) >> 1; } }
