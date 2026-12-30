@@ -1,7 +1,7 @@
 'use strict';
 const $=i=>document.getElementById(i),el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
 const NUM={gap_mm:'Khe giữa 2 nét cắt',print_gap_mm:'Khe giữa 2 vùng in',margin_mm:'Lề khổ',smooth_mm:'Làm mượt nét cắt',join_mm:'Nối mảnh rời cách nhau dưới',min_hole_mm:'Lỗ nhỏ nhất được cắt'};
-const V='10',M={"ply_trang": {"name": "Plywood 3mm phủ trắng", "file": "ply phu trang", "w": 1180, "h": 790, "white": false, "mirror": false}, "ply_thuong": {"name": "Plywood 3mm thường", "file": "go thuong 3", "w": 1180, "h": 790, "white": true, "mirror": false}, "basswood": {"name": "Basswood", "file": "bw 3", "w": 890, "h": 890, "white": true, "mirror": false}, "mica": {"name": "Mica", "file": "mica 3", "w": 1180, "h": 790, "white": true, "mirror": true}},DEF={"gap_mm": 1.0, "print_gap_mm": 1.0, "margin_mm": 1.0, "smooth_mm": 0.4, "join_mm": 0.0, "min_hole_mm": 4.0, "rotate": true, "trim": true, "tif_lzw": false, "offsets": {"ply_trang": -2.0, "ply_thuong": -1.0, "basswood": -1.0, "mica": 1.0}, "download": false};
+const V='11',M={"ply_trang": {"name": "Plywood 3mm phủ trắng", "file": "ply phu trang", "w": 1180, "h": 790, "white": false, "mirror": false}, "ply_thuong": {"name": "Plywood 3mm thường", "file": "go thuong 3", "w": 1180, "h": 790, "white": true, "mirror": false}, "basswood": {"name": "Basswood", "file": "bw 3", "w": 890, "h": 890, "white": true, "mirror": false}, "mica": {"name": "Mica", "file": "mica 3", "w": 1180, "h": 790, "white": true, "mirror": true}},DEF={"gap_mm": 1.0, "print_gap_mm": 1.0, "margin_mm": 1.0, "smooth_mm": 0.4, "join_mm": 0.0, "min_hole_mm": 4.0, "rotate": true, "trim": true, "tif_lzw": false, "offsets": {"ply_trang": -2.0, "ply_thuong": -1.0, "basswood": -1.0, "mica": 1.0}, "download": false};
 let S=structuredClone(DEF),L=null,cur=0,sel=-1,undo=[],busy=false,Z=1,ox=0,oy=0,seq=0;
 let U={mode:'bulk',mat:'ply_trang',kho:{},bulk:[],orders:[{code:'',items:[]}],act:0,by:'sets',count:1};
 try{U={...U,...JSON.parse(localStorage.xepfile||'{}')};const s=JSON.parse(localStorage.xepfile_set||'{}');if(!s.khe1&&s.gap_mm==2)s.gap_mm=1;s.khe1=1;if(!s.le1&&s.margin_mm==5)s.margin_mm=1;s.le1=1;S={...S,...s,offsets:{...S.offsets,...s.offsets}}}catch{}
@@ -81,8 +81,8 @@ async function pickDir(){DIR=await showDirectoryPicker({id:'xepfile',mode:'readw
 async function outDir(){if(!canDir())return null;if(!DIR)await pickDir();if(await DIR.queryPermission({mode:'readwrite'})!='granted'&&await DIR.requestPermission({mode:'readwrite'})!='granted')throw Error('Trang chưa được phép ghi vào thư mục đã chọn.');return DIR}
 $('ex').onclick=async()=>{if(busy||!L)return;setBusy(true);try{const dir=await outDir();await saving;const r=await job('exportAll',{id:L.id,name:$('name').value,mat:M[L.material],lzw:S.tif_lzw,dir});
  for(const f of r.files)if(f.blob){const a=el('a',{href:URL.createObjectURL(f.blob),download:f.name});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),12e4);await new Promise(q=>setTimeout(q,400))}
- try{const H=JSON.parse(localStorage.xepfile_his||'[]');H.unshift({t:Date.now(),name:r.files[0].name.replace(/ - file cat\.dxf$/,''),tif:r.files.length-1,dir:r.folder||'Mục Tải xuống'});localStorage.xepfile_his=JSON.stringify(H.slice(0,200))}catch{}
- say('Đã xuất vào '+(r.folder||'mục Tải xuống')+': '+r.files.map(f=>`${f.name} (${fmt(f.mb)} MB)`).join(', '))}
+ try{const H=JSON.parse(localStorage.xepfile_his||'[]');H.unshift({t:Date.now(),name:r.base,tif:r.tif,dir:r.folder||'Mục Tải xuống'});localStorage.xepfile_his=JSON.stringify(H.slice(0,200))}catch{}
+ say('Đã xuất vào '+(r.folder||'mục Tải xuống')+': '+r.files.map(f=>`${f.name} (${fmt(f.mb)} MB)`).join(', ')+`, gồm file cắt và ${r.tif} file in`)}
  catch(e){say(e.name=='AbortError'?'Chưa chọn thư mục nên chưa xuất.':e.name=='NotFoundError'?(DIR=null,'Thư mục đã chọn không còn. Bấm Xuất lại để chọn thư mục khác.'):e.message,1)}setBusy(false)};
 
 /* ---- bản xếp ---- */

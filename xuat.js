@@ -179,15 +179,38 @@ function buildDxf(lay, mat, tags) {
   const o = []; let hd = 0x1000, X = 0; const f = (v) => String(+v.toFixed(4)), W = lay.w, FX = (x) => mat.mirror ? W - x : x;
   const ent = (t, layer, extra, sub) => o.push('0', t, '5', (hd++).toString(16).toUpperCase(), '330', '17', '100', 'AcDbEntity', '8', layer, ...extra, '100', sub);
   const poly = (P, layer, close) => { ent('LWPOLYLINE', layer, [], 'AcDbPolyline'); o.push('90', String(P.length), '70', close ? '1' : '0'); for (const [x, y] of P) o.push('10', f(X + x), '20', f(-y)); };
+  const bz = new Map(), spline = (B, p, it) => {     // nét cong bậc 3, đúng kiểu SPLINE trong file xưởng
+    const q = B.flatMap(c => c.slice(0, 3)); q.push(q[0]); const n = B.length, P = q.map(([x, y]) => rotPt(x, y, p.k, it.w, it.h)).map(([x, y]) => [FX(x + p.x), y + p.y]), K = [0, 0, 0, 0]; for (let i = 1; i < n; i++) K.push(i, i, i); K.push(n, n, n, n);
+    ent('SPLINE', 'CAT', [], 'AcDbSpline'); o.push('210', '0', '220', '0', '230', '1', '70', '9', '71', '3', '72', String(K.length), '73', String(P.length), '74', '0', '42', '0.0000000001', '43', '0.0000000001'); for (const v of K) o.push('40', f(v)); for (const [x, y] of P) o.push('10', f(X + x), '20', f(-y), '30', '0');
+  };
   const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
   const esc = (t) => [...t].map(c => c.charCodeAt(0) < 32 ? ' ' : c).join('');
   lay.sheets.forEach((sh, i) => {
     poly(rect(0, 0, W, sh.h), 'KHUNG_TAM', 1);
     for (const x of [0, W - MARK]) for (const y of [0, sh.h - MARK]) { const r = rect(x, y, MARK, MARK); poly(r, 'DAU_GOC', 1); ent('HATCH', 'DAU_GOC', ['62', '7'], 'AcDbHatch'); o.push('10', '0', '20', '0', '30', '0', '210', '0', '220', '0', '230', '1', '2', 'SOLID', '70', '1', '71', '0', '91', '1', '92', '3', '72', '0', '73', '1', '93', '4'); for (const [a, b] of r) o.push('10', f(X + a), '20', f(-b)); o.push('97', '0', '75', '0', '76', '1', '98', '0'); }
-    for (const p of sh.items) { const it = lay.items[p.key]; for (const r of it.cuts) poly(placeRing(r, p, it).map(([x, y]) => [FX(x), y]), 'CAT', 1); }
+    for (const p of sh.items) { const it = lay.items[p.key]; if (!bz.has(p.key)) bz.set(p.key, it.cuts.map(curveOf)); for (const B of bz.get(p.key)) spline(B, p, it); }
     for (const l of sh.lines) poly(l.map(([x, y]) => [FX(x), y]), 'PHAN_TACH', 0);
     for (const [t, x, y] of [[tags[i], MARK + 3, 1], ...sh.labels.map(q => [q.text, mat.mirror ? W - q.x - q.w : q.x, q.y])]) { ent('TEXT', 'CHU', [], 'AcDbText'); o.push('10', f(X + x), '20', f(-(y + TEXT * .9)), '30', '0', '40', f(TEXT * .72), '1', esc(t), '100', 'AcDbText'); }
     X += W + 100;
   });
   return DXF.replace('@@ENT@@', () => o.join('\n'));
+}
+/* ---- ZIP: nén bằng bộ nén có sẵn của trình duyệt (gzip cho sẵn cả CRC32), ghi thẳng ra nơi lưu ---- */
+class Zip {
+  constructor(sink) { this.sink = sink; this.at = 0; this.dir = []; }
+  async put(b) { await this.sink.write(b); this.at += b.length; }
+  async add(name, blob, tick = () => { }) {
+    const le = (v, n) => Array.from({ length: n }, (_, i) => Math.floor(v / 2 ** (8 * i)) & 255), nm = [...new TextEncoder().encode(name)], d = new Date(), tm = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, dt = d.getFullYear() - 1980 << 9 | d.getMonth() + 1 << 5 | d.getDate(), at = this.at;
+    const head = [...le(0x0808, 2), ...le(8, 2), ...le(tm, 2), ...le(dt, 2)]; await this.put(new Uint8Array([80, 75, 3, 4, 20, 0, ...head, ...Array(12).fill(0), ...le(nm.length, 2), 0, 0, ...nm]));
+    let done = 0; const a0 = this.at, rd = blob.stream().pipeThrough(new TransformStream({ transform(c, k) { done += c.length; tick(done / blob.size); k.enqueue(c); } })).pipeThrough(new CompressionStream('gzip')).getReader(); let skip = 10, tail = new Uint8Array(0);
+    for (; ;) { const { done: end, value } = await rd.read(); if (end) break; let v = value; if (skip) { const k = Math.min(skip, v.length); skip -= k; v = v.subarray(k); if (!v.length) continue; } const j = new Uint8Array(tail.length + v.length); j.set(tail); j.set(v, tail.length); const k = Math.max(0, j.length - 8); if (k) await this.put(j.slice(0, k)); tail = j.slice(k); }
+    const z = this.at - a0, crc = [...tail.subarray(0, 4)], sz = [...crc, ...le(z, 4), ...le(blob.size, 4)]; await this.put(new Uint8Array([80, 75, 7, 8, ...sz]));
+    if (z > 0xfffffffe || blob.size > 0xfffffffe) throw Error('File in quá lớn để nén zip.'); this.dir.push({ at, nm, mid: [...head, ...sz] });
+  }
+  async end() {
+    const le = (v, n) => Array.from({ length: n }, (_, i) => Math.floor(v / 2 ** (8 * i)) & 255), a0 = this.at, B = 0xffffffff;
+    for (const e of this.dir) { const big = e.at >= B, x = big ? [1, 0, 8, 0, ...le(e.at, 8)] : []; await this.put(new Uint8Array([80, 75, 1, 2, big ? 45 : 20, 0, big ? 45 : 20, 0, ...e.mid, ...le(e.nm.length, 2), ...le(x.length, 2), ...Array(10).fill(0), ...le(big ? B : e.at, 4), ...e.nm, ...x])); }
+    const n = this.dir.length, sz = this.at - a0, z64 = this.at; if (a0 >= B) await this.put(new Uint8Array([80, 75, 6, 6, ...le(44, 8), 45, 0, 45, 0, ...Array(8).fill(0), ...le(n, 8), ...le(n, 8), ...le(sz, 8), ...le(a0, 8), 80, 75, 6, 7, 0, 0, 0, 0, ...le(z64, 8), 1, 0, 0, 0]));
+    await this.put(new Uint8Array([80, 75, 5, 6, 0, 0, 0, 0, ...le(n, 2), ...le(n, 2), ...le(sz, 4), ...le(Math.min(B, a0), 4), 0, 0])); await this.sink.close();
+  }
 }

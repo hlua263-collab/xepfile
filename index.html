@@ -75,7 +75,7 @@ dialog{border:0;border-radius:12px;padding:18px 20px;width:min(720px,92vw);max-h
  <div class="bar"><div id="sheets"></div><span id="stat" class="mut"></span><span style="flex:1"></span>
   <label><input type="checkbox" id="vw">Xem lớp trắng</label><label id="lm" hidden><input type="checkbox" id="vm">Xem như file in (đã lật)</label><label><input type="checkbox" id="vc" checked>Nét cắt</label></div>
  <div id="stage"><canvas id="cv" tabindex="0" aria-label="Bản xếp"></canvas><div id="empty"><div><b>Chưa có bản xếp</b><br>Chọn vật liệu, thêm hình rồi bấm Xếp file.<br>Kéo hình để dời, phím R xoay 90°, Shift+R xoay 15°, Delete bỏ hình, Ctrl+Z hoàn tác.</div></div></div>
- <footer><input id="name" placeholder="Tên đơn" aria-label="Tên đơn"><button class="p" id="ex" disabled>Xuất DXF + TIF</button><progress id="pg" max="1" hidden></progress><div class="msg" id="msg" role="status"></div></footer>
+ <footer><input id="name" placeholder="Tên đơn" aria-label="Tên đơn"><button class="p" id="ex" disabled>Xuất file ZIP</button><progress id="pg" max="1" hidden></progress><div class="msg" id="msg" role="status"></div></footer>
 </main>
 <dialog id="dset"><h2 style="font-size:17px">Thông số</h2>
  <b>Nét cắt so với mép hình (mm)</b><div class="mut">Số âm: ăn vào trong hình. Số dương: ra ngoài hình.</div><div class="g" id="offs"></div>
@@ -92,4 +92,4 @@ dialog{border:0;border-radius:12px;padding:18px 20px;width:min(720px,92vw);max-h
  <div id="h_msg" class="err" role="status" style="margin-top:8px"></div>
  <div class="row" style="margin-top:14px;justify-content:flex-end"><button id="h_clr" style="margin-right:auto">Xoá hết lỗ</button><button data-close>Huỷ</button><button class="p" id="h_ok">Lưu</button></div></dialog>
 <dialog id="dhis"><div class="row"><h2 style="font-size:17px;flex:1">Đã xuất</h2><button data-close>Đóng</button></div><div id="his"></div></dialog>
-<script src="app.js?v=10"></script></body></html>
+<script src="app.js?v=11"></script></body></html>

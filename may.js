@@ -1,6 +1,6 @@
 /* Luồng xử lý nền: thêm hình, xếp, đo, xuất. Không gửi gì ra mạng. */
 'use strict';
-importScripts(...['hinh.js', 'xep.js', 'chen.js', 'xuat.js'].map(f => f + self.location.search));
+importScripts(...['hinh.js', 'xep.js', 'chen.js', 'cong.js', 'xuat.js'].map(f => f + self.location.search));
 /* ---- kho hình trong trình duyệt ---- */
 let DB; const db = () => DB ??= new Promise((ok, no) => { const r = indexedDB.open('xepfile', 1); r.onupgradeneeded = () => { r.result.createObjectStore('hinh'); r.result.createObjectStore('khac'); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(Error('Trình duyệt chặn lưu trữ. Hãy tắt chế độ ẩn danh.')); });
 const st = async (n, m, fn) => { const t = (await db()).transaction(n, m); return new Promise((ok, no) => { const r = fn(t.objectStore(n)); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(Error('Hết chỗ lưu trong trình duyệt. Hãy bỏ bớt hình.')); }); };
@@ -132,12 +132,17 @@ async function sinkOf(dir, name) {
 }
 async function exportAll({ id, sheets, name, mat, lzw: z, dir }, tick) {
   await loadData(); if (!L || L.id !== id) throw Error('Bản xếp đã cũ, hãy bấm Xếp file lại.'); if (L.sheets.some(s => s.bad.length)) throw Error('Có hình đang chạm nhau hoặc ra ngoài khổ (viền đỏ). Hãy sửa trước khi xuất.');
-  const base = `${safe(name || L.name)} - ${mat.file}`, n = L.sheets.length, tags = L.sheets.map((s, i) => 'goc' + (n > 1 ? `   tam ${i + 1}` : '') + (s.copies > 1 ? ` (in ${s.copies} tam)` : '')), files = []; let folder = '', d = dir;
-  if (dir) { const t = new Date(), p = (v) => String(v).padStart(2, '0'), day = await dir.getDirectoryHandle(`${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}`, { create: true }); let f = base; try { await day.getDirectoryHandle(f); f += ` (${p(t.getHours())}h${p(t.getMinutes())}.${p(t.getSeconds())})`; } catch { } d = await day.getDirectoryHandle(f, { create: true }); folder = `${dir.name}\\${day.name}\\${f}`; }
-  const one = async (nm, fn) => { const s = await sinkOf(d, nm); try { await fn(s); } catch (e) { s.abort(); throw e?.name === 'QuotaExceededError' ? Error('Ổ đĩa không đủ chỗ trống.') : e; } files.push({ name: nm, mb: +(s.size() / 1e6).toFixed(1), blob: s.blob?.() }); };
-  await one(`${base} - file cat.dxf`, async s => { await s.write(new TextEncoder().encode(buildDxf(L, mat, tags))); await s.close(); });
-  for (let i = 0; i < n; i++) { const sh = L.sheets[i]; await one(`${base} - file in${n > 1 ? '-' + String(i + 1).padStart(2, '0') : ''}${sh.copies > 1 ? ` (in ${sh.copies} tam)` : ''}.tif`, s => buildTif(s, L, sh, mat, tags[i], z, (it, w, h) => printArt(it.id, w, h), q => tick((i + q) / n, `Đang tạo file in ${i + 1}/${n}`))); }
-  return { folder, files };
+  const base = `${safe(name || L.name)} - ${mat.file}`, n = L.sheets.length, tags = L.sheets.map((s, i) => 'goc' + (n > 1 ? `   tam ${i + 1}` : '') + (s.copies > 1 ? ` (in ${s.copies} tam)` : '')); let folder = '', d = dir;
+  const names = []; let zn = base + '.zip';
+  if (dir) { const t = new Date(), p = (v) => String(v).padStart(2, '0'); d = await dir.getDirectoryHandle(`${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}`, { create: true }); try { await d.getFileHandle(zn); zn = `${base} (${p(t.getHours())}h${p(t.getMinutes())}.${p(t.getSeconds())}).zip`; } catch { } folder = `${dir.name}\\${d.name}`; }
+  const s = await sinkOf(d, zn), Z = new Zip(s);     // file cắt và file in chung một file zip
+  const one = async (nm, tk, fn) => { const q = await sinkOf(null, nm); await fn(q); await Z.add(nm, q.blob(), tk); names.push(nm); };
+  try {
+    await one(`${base} - file cat.dxf`, undefined, async q => { await q.write(new TextEncoder().encode(buildDxf(L, mat, tags))); await q.close(); });
+    for (let i = 0; i < n; i++) { const sh = L.sheets[i]; await one(`${base} - file in${n > 1 ? '-' + String(i + 1).padStart(2, '0') : ''}${sh.copies > 1 ? ` (in ${sh.copies} tam)` : ''}.tif`, q => tick((i + .6 + .4 * q) / n, `Đang nén file in ${i + 1}/${n}`), t => buildTif(t, L, sh, mat, tags[i], z, (it, w, h) => printArt(it.id, w, h), q => tick((i + .6 * q) / n, `Đang tạo file in ${i + 1}/${n}`))); }
+    await Z.end();
+  } catch (e) { s.abort(); if (d) await d.removeEntry(zn).catch(() => { }); throw e?.name === 'QuotaExceededError' ? Error('Ổ đĩa không đủ chỗ trống.') : e; }
+  return { folder, base: zn.replace(/\.zip$/, ''), tif: n, names, files: [{ name: zn, mb: +(s.size() / 1e6).toFixed(1), blob: s.blob?.() }] };
 }
 async function prune({ keep }) { const ks = await st('hinh', 'readonly', s => s.getAllKeys()), K = new Set(keep), del = ks.filter(k => !K.has(k)); if (del.length) await st('hinh', 'readwrite', s => { let r; for (const k of del) r = s.delete(k); return r; }); return ks.filter(k => K.has(k)); }
 const CMD = { addItem, build, update, exportAll, prune, thumb: async ({ id }) => (await getItem(id)).thumb };
