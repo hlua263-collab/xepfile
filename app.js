@@ -1,10 +1,10 @@
 'use strict';
 const $=i=>document.getElementById(i),el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
 const NUM={gap_mm:'Khe giữa 2 nét cắt',print_gap_mm:'Khe giữa 2 vùng in',margin_mm:'Lề khổ',smooth_mm:'Làm mượt nét cắt',join_mm:'Nối mảnh rời cách nhau dưới',min_hole_mm:'Lỗ nhỏ nhất được cắt'};
-const V='8',M={"ply_trang": {"name": "Plywood 3mm phủ trắng", "file": "ply phu trang", "w": 1180, "h": 790, "white": false, "mirror": false}, "ply_thuong": {"name": "Plywood 3mm thường", "file": "go thuong 3", "w": 1180, "h": 790, "white": true, "mirror": false}, "basswood": {"name": "Basswood", "file": "bw 3", "w": 890, "h": 890, "white": true, "mirror": false}, "mica": {"name": "Mica", "file": "mica 3", "w": 1180, "h": 790, "white": true, "mirror": true}},DEF={"gap_mm": 1.0, "print_gap_mm": 1.0, "margin_mm": 5.0, "smooth_mm": 0.4, "join_mm": 0.0, "min_hole_mm": 4.0, "rotate": true, "trim": true, "tif_lzw": false, "offsets": {"ply_trang": -2.0, "ply_thuong": -1.0, "basswood": -1.0, "mica": 1.0}, "download": false};
+const V='9',M={"ply_trang": {"name": "Plywood 3mm phủ trắng", "file": "ply phu trang", "w": 1180, "h": 790, "white": false, "mirror": false}, "ply_thuong": {"name": "Plywood 3mm thường", "file": "go thuong 3", "w": 1180, "h": 790, "white": true, "mirror": false}, "basswood": {"name": "Basswood", "file": "bw 3", "w": 890, "h": 890, "white": true, "mirror": false}, "mica": {"name": "Mica", "file": "mica 3", "w": 1180, "h": 790, "white": true, "mirror": true}},DEF={"gap_mm": 1.0, "print_gap_mm": 1.0, "margin_mm": 1.0, "smooth_mm": 0.4, "join_mm": 0.0, "min_hole_mm": 4.0, "rotate": true, "trim": true, "tif_lzw": false, "offsets": {"ply_trang": -2.0, "ply_thuong": -1.0, "basswood": -1.0, "mica": 1.0}, "download": false};
 let S=structuredClone(DEF),L=null,cur=0,sel=-1,undo=[],busy=false,Z=1,ox=0,oy=0,seq=0;
 let U={mode:'bulk',mat:'ply_trang',kho:{},bulk:[],orders:[{code:'',items:[]}],act:0,by:'sets',count:1};
-try{U={...U,...JSON.parse(localStorage.xepfile||'{}')};const s=JSON.parse(localStorage.xepfile_set||'{}');if(!s.khe1&&s.gap_mm==2)s.gap_mm=1;s.khe1=1;S={...S,...s,offsets:{...S.offsets,...s.offsets}}}catch{}
+try{U={...U,...JSON.parse(localStorage.xepfile||'{}')};const s=JSON.parse(localStorage.xepfile_set||'{}');if(!s.khe1&&s.gap_mm==2)s.gap_mm=1;s.khe1=1;if(!s.le1&&s.margin_mm==5)s.margin_mm=1;s.le1=1;S={...S,...s,offsets:{...S.offsets,...s.offsets}}}catch{}
 const keep=()=>{try{localStorage.xepfile=JSON.stringify(U)}catch{}};
 /* ---- luồng xử lý nền ---- */
 const wk=new Worker('may.js?v='+V),wait=new Map;let wn=0;
@@ -34,7 +34,7 @@ function row(it,arr){const num=(v,f,t,min=1,step='any')=>{const i=el('input',{ty
  const x=el('button',{className:'x',title:'Bỏ hình này',textContent:'×'});x.onclick=()=>{arr.splice(arr.indexOf(it),1);render();stale()};
  const d=el('div',{className:'it'},timg(it.id),el('div',{className:'n',title:it.name},it.name),x,
  el('div',{className:'f'},'SL',num(it.qty,n=>it.qty=Math.round(n),'Số lượng',1,1),'Cao',num(it.h_mm,n=>setH(it,n),'Chiều cao mm',3),el('span',{title:'Chiều rộng tự tính theo tỉ lệ hình',style:'white-space:nowrap'},`mm × rộng ${fmt(it.w_mm)} mm`),ho));
- for(const w of[...(it.warn||[]),...(L?.items[`${it.id}|${it.w_mm}|${hk(it)}`]?.warn||L?.items[`${it.id}|${it.w_mm.toFixed(1)}|${hk(it)}`]?.warn||[])])d.append(el('div',{className:'w'},w));return d}
+ for(const w of[...(it.warn||[]),...(L?.items[`${it.id}|${it.w_mm}|${hk(it)}`]?.warn||L?.items[`${it.id}|${it.w_mm.toFixed(1)}|${hk(it)}`]?.warn||[])])d.append(el('div',{className:'w'},w));const cap=(L?.items[`${it.id}|${it.w_mm}|${hk(it)}`]||L?.items[`${it.id}|${it.w_mm.toFixed(1)}|${hk(it)}`])?.cap;if(cap)d.append(el('div',{className:'w',style:'color:var(--acc)'},`Riêng mẫu này: 1 tấm ${L.w} × ${L.h} xếp được ${cap} hình`));return d}
 function render(){document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('on',b.dataset.m==U.mode)});const B=U.mode=='bulk';$('bulkset').hidden=!B;$('allh').hidden=!shown().length;$('t2').textContent=B?'2. Hình trong 1 bộ':'2. Các đơn cần làm';
  $('dhint').textContent=B?'hoặc kéo thả vào đây. Tên file có _SL2 là 2 hình mỗi bộ, _KTDOC12cm là cao 12 cm.':'hoặc kéo thả vào đây. Mỗi thư mục thành 1 đơn, file lẻ vào đơn đang chọn.';
  if(B)$('list').replaceChildren(...U.bulk.map(i=>row(i,U.bulk)));

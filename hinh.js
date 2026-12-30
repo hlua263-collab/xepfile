@@ -2,37 +2,36 @@
 'use strict';
 const INF = 1e20;
 
-function edt1d(f, d, v, z, n) {
+/* g: 0 tại ô hạt giống, INF chỗ khác -> bình phương khoảng cách; trả về chỉ số hạt giống gần nhất */
+function edt1d(f, d, v, z, at, n) {
   v[0] = 0; z[0] = -INF; z[1] = INF;
   for (let q = 1, k = 0, s = 0; q < n; q++) {
     do { const r = v[k]; s = (f[q] - f[r] + q * q - r * r) / (q - r) / 2; } while (s <= z[k] && --k > -1);
     k++; v[k] = q; z[k] = s; z[k + 1] = INF;
   }
-  for (let q = 0, k = 0; q < n; q++) { while (z[k + 1] < q) k++; const r = v[k]; d[q] = f[r] + (q - r) * (q - r); }
+  for (let q = 0, k = 0; q < n; q++) { while (z[k + 1] < q) k++; const r = v[k]; d[q] = f[r] + (q - r) * (q - r); at[q] = r; }
 }
 function edt(g, W, H) {
-  const n = Math.max(W, H), f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
-  for (let x = 0; x < W; x++) { for (let y = 0; y < H; y++) f[y] = g[y * W + x]; edt1d(f, d, v, z, H); for (let y = 0; y < H; y++) g[y * W + x] = d[y]; }
-  for (let y = 0; y < H; y++) { const o = y * W; for (let x = 0; x < W; x++) f[x] = g[o + x]; edt1d(f, d, v, z, W); for (let x = 0; x < W; x++) g[o + x] = d[x]; }
+  const n = Math.max(W, H), f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1), at = new Int32Array(n), near = new Int32Array(W * H), row = new Int32Array(W);
+  for (let x = 0; x < W; x++) { for (let y = 0; y < H; y++) f[y] = g[y * W + x]; edt1d(f, d, v, z, at, H); for (let y = 0; y < H; y++) { g[y * W + x] = d[y]; near[y * W + x] = at[y] * W + x; } }
+  for (let y = 0; y < H; y++) { const o = y * W; for (let x = 0; x < W; x++) f[x] = g[o + x]; edt1d(f, d, v, z, at, W); for (let x = 0; x < W; x++) row[x] = near[o + at[x]]; for (let x = 0; x < W; x++) { g[o + x] = d[x]; near[o + x] = row[x]; } }
+  return near;
 }
-/* độ phủ 0..1 -> khoảng cách có dấu, đơn vị px */
-function sdf(a, W, H) {
-  const o = new Float32Array(W * H), i = new Float32Array(W * H);
+/* khoảng cách có dấu (px) tới đường F = q; F < q là bên trong. Mép được nội suy giữa 2 ô nên không lệch theo lưới */
+function sdf(F, W, H, q = 0) {
+  const g = new Float32Array(W * H).fill(INF), sub = new Float32Array(W * H).fill(INF), cut = (a, b) => (a < 0) !== (b < 0) ? a / (a - b) : 9;
   for (let y = 0, k = 0; y < H; y++) for (let x = 0; x < W; x++, k++) {
-    let v = a[k];
-    if (v > 0 && v < 1) {       // vùng mờ rộng (bóng đổ) không phải mép hình
-      const s = v < .5, e = (q) => (a[q] < .5) !== s;
-      if (!((x && e(k - 1)) || (x < W - 1 && e(k + 1)) || (y && e(k - W)) || (y < H - 1 && e(k + W)))) v = s ? 0 : 1;
-    }
-    const t = .5 - v;
-    o[k] = v >= 1 ? 0 : v <= 0 ? INF : t > 0 ? t * t : 0;
-    i[k] = v >= 1 ? INF : v <= 0 ? 0 : t < 0 ? t * t : 0;
+    const v = F[k] - q, h = Math.min(x ? cut(v, F[k - 1] - q) : 9, x < W - 1 ? cut(v, F[k + 1] - q) : 9), u = Math.min(y ? cut(v, F[k - W] - q) : 9, y < H - 1 ? cut(v, F[k + W] - q) : 9);
+    if (h < 9 || u < 9) { g[k] = 0; sub[k] = h > 8 ? u : u > 8 ? h : h + u ? h * u / Math.hypot(h, u) : 0; }
   }
-  edt(o, W, H); edt(i, W, H);
-  for (let k = 0; k < o.length; k++) o[k] = Math.sqrt(o[k]) - Math.sqrt(i[k]);
-  return o;
+  const near = edt(g, W, H);
+  for (let y = 0, k = 0; y < H; y++) for (let x = 0; x < W; x++, k++) {
+    const s = near[k]; let d = Math.sqrt(g[k]) + sub[s];
+    if (g[k] < 1000) { const sx = s % W, sy = (s / W) | 0; for (let j = sy ? -1 : 0; j < 2 && sy + j < H; j++) for (let i = sx ? -1 : 0; i < 2 && sx + i < W; i++) { const b = sub[s + j * W + i]; if (b < d) { const e = Math.sqrt((sx + i - x) ** 2 + (sy + j - y) ** 2) + b; if (e < d) d = e; } } }
+    g[k] = F[k] - q < 0 ? -d : d;
+  }
+  return g;
 }
-const cover = (f, off) => { const a = new Float32Array(f.length); for (let k = 0; k < a.length; k++) { const v = .5 - f[k] + off; a[k] = v < 0 ? 0 : v > 1 ? 1 : v; } return a; };
 
 /* đường đồng mức 0 -> các vòng kín (toạ độ px, tâm ô = số nguyên). Diện tích dương = viền ngoài, âm = lỗ */
 function contours(f, W, H) {
@@ -115,12 +114,12 @@ function makeGeometry(alpha, w, h, g, o) {
   for (let k = 0; k < a.length; k++) { const v = alpha[k] / 255 - .43 + .5; a[k] = alpha[k] < 6 ? 0 : v > 1 ? 1 : v < 0 ? 0 : v; }
   const parts = despeckle(a, W, H, Math.max(4, 1 / (r * r)));
   if (!parts) throw Error('Hình quá nhỏ hoặc quá mờ để dò viền.');
-  const dp = sdf(a, W, H), ringsOf = (f) => contours(f, W, H), R = Math.max(o.smooth, o.join / 2) / r, S = o.smooth / 2 / r;
+  const dp = sdf(a.map(v => .5 - v), W, H), ringsOf = (f) => contours(f, W, H), R = Math.max(o.smooth, o.join / 2) / r, S = o.smooth / 2 / r;
   let d = dp;
-  const close = (f, q) => { const n = sdf(cover(f, q), W, H); for (let k = 0; k < n.length; k++) n[k] += q; return n; };
+  const close = (f, q) => { const n = sdf(f, W, H, q); for (let k = 0; k < n.length; k++) n[k] += q; return n; };
   if (R > 0) d = close(d, R);                        // lấp khe hẹp
   if (S > 0) { const neg = d.map(v => -v), q = close(neg, S); d = q.map(v => -v); }   // gọt gai nhọn
-  if (R > 0 || S > 0) d = sdf(cover(d, 0), W, H);
+  if (R > 0 || S > 0) d = sdf(d, W, H);
   const outerArea = (cs) => cs.reduce((s, c) => s + area(c), 0) * r * r;
   const base = ringsOf(d), pr = ringsOf(dp), n0 = base.filter(c => area(c) > 0).length, off = o.offset / r;
   let dc = off ? d.map(v => v - off) : d, cut = off ? ringsOf(dc) : base;

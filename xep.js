@@ -211,26 +211,39 @@ function neatCells(C, mode, rotate) {
   return C.map(c => [0, 1].map(o => { if (o && !rotate) return null; const q = c.map(k => { const lie = k.w >= k.h, a = !rotate ? 0 : k.a + ((lie ? 0 : 90) + o * 90), t = stampOf(k.u, a); return { u: k.u, n: k.n, a, t }; }), W = Math.max(...q.map(v => v.t.w)), H = Math.max(...q.map(v => v.t.h));
     return q.map(v => { if (mode === 2) return { ...v, box: v.t, real: v.t, dx: 0, dy: 0 }; const cw = mode ? v.t.w : W, ch = mode ? v.t.h : H, dx = (cw - v.t.w) >> 1, dy = (ch - v.t.h) >> 1, rows = Array.from({ length: ch }, (_, j) => (v.t.rows[j - dy] || []).map(x => x + dx)); return { ...v, box: rectStamp(cw, ch), real: { w: cw, h: ch, rows, ox: 0, oy: 0 }, dx, dy }; }); }));
 }
-/* plan: mỗi cỡ [hướng nằm 0/1, theo cột?, số hình đầu dùng hướng đó] */
+/* thứ tự đặt: mỗi cột (hoặc hàng) r chỗ chỉ một mẫu, mẫu lẻ dồn về cuối */
+function runOrder(cs, r, last) {
+  const left = cs.map(c => c.n), out = []; if (r > 1) for (; ;) { const k = last ? left.findLastIndex(v => v >= r) : left.findIndex(v => v >= r); if (k < 0) break; for (let i = 0; i < r; i++) out.push(k); left[k] -= r; }
+  left.forEach((v, k) => { while (v--) out.push(k); }); return out;
+}
+/* plan: mỗi cỡ {o hướng nằm 0/1, col theo cột?, p số hình đầu dùng hướng đó, fl lật 180 độ theo mẫu, br mỗi mẫu một hàng mới, sw mẫu sau đứng cột đầu} */
 function neatLay(cells, plan, w, h, m, blocks) {
   const s = blank(w, h, m, blocks, false), base = s.solid.slice(), maps = new Map(), done = [];
   const map = (c) => { let f = maps.get(c.box); if (!f) { f = new Free(s.W, s.H, c.real); for (const q of base) f.block(...q); f.t = c.box; for (const q of done) f.block(...q); maps.set(c.box, f); } return f; };
   for (let i = 0; i < cells.length; i++) {
-    const [o, col, p] = plan[i]; let z = 0;
-    for (let k = 0; k < cells[i][0].length; k++) for (let n = 0; n < cells[i][0][k].n; n++, z++) {
-      const c = (cells[i][z < p ? o : 1 - o] || cells[i][0])[k], f = map(c); f.y = 0; const q = col ? f.findCol() : f.find(); if (!q) return null; const [x, y] = q; done.push([c.box, x, y]); for (const g of maps.values()) g.block(c.box, x, y); putAt(s, c.u, c.a, x + c.dx, y + c.dy, 0, false);
+    const { o, col, p, fl, br, sw } = plan[i], c0 = (cells[i][o] || cells[i][0])[0], r = col ? Math.floor(s.H / c0.box.h) : Math.floor(s.W / c0.box.w), seq = runOrder(cells[i][0], p < 1e9 || i === 0 ? r : 0, sw); let from = 0, low = 0, prev = -1;
+    for (let z = 0; z < seq.length; z++) {
+      const k = seq[z], turned = !(z < p), way = cells[i][turned ? 1 - o : o] || cells[i][0], c0 = way[k], c = fl >> (k + (turned ? 2 : 0)) & 1 && c0.back ? c0.back : c0; if (br && k !== prev) { from = low; prev = k; }
+      const f = map(c); f.y = br ? from : 0; const q = col ? f.findCol() : f.find(); if (!q) return null; const [x, y] = q; low = Math.max(low, y + c.box.h); done.push([c.box, x, y]); for (const g of maps.values()) g.block(c.box, x, y); putAt(s, c.u, c.a, x + c.dx, y + c.dy, 0, false);
     }
     maps.clear();
   }
   return s;
 }
-/* xếp gọn hết us vào 1 tấm, lấy bản ngắn nhất; null nếu không vừa */
-function neat(us, w, h, m, blocks, rotate, ms = 2500, any = false) {
-  const t0 = Date.now(), C = neatClasses(us); if (us.length > 300 || C.length > 5) return null; let best = null, low = 1e9; const N = C[0].reduce((a, k) => a + k.n, 0);
+/* xếp gọn hết us vào 1 tấm, từng mẫu một; null nếu không vừa */
+function neat(us, w, h, m, blocks, rotate, ms = 5000, any = false) {
+  const t0 = Date.now(), C = neatClasses(us); if (us.length > 300 || C.length > 5 || us.reduce((a, u) => a + u.area, 0) > (w - 2 * m) * (h - 2 * m) * .94) return null; let best = null, low = 1e9; const N = C[0].reduce((a, k) => a + k.n, 0), H = (h - 2 * m) / RES, W = (w - 2 * m) / RES;
   for (const mode of [0, 1, 2]) {
-    const cells = neatCells(C, mode, rotate), opts = C.map((c, i) => { const r = []; if (i > 2) return [[0, 0, 1e9]]; for (const o of rotate ? [0, 1] : [0]) for (const col of [1, 0]) { r.push([o, col, 1e9]); if (!i && rotate && N <= 40) for (let p = 1; p < N; p++) r.push([o, col, p]); } return r; });
-    let all = [[]]; for (const o of opts) all = all.flatMap(a => o.map(q => [...a, q])); all.sort((a, b) => (a[0][2] < 1e9) - (b[0][2] < 1e9));
-    for (const plan of all) { if (Date.now() - t0 > ms * (mode + 1) / 3) break; tidy(); const s = neatLay(cells, plan, w, h, m, blocks); if (s && s.bottom() < low - 1) { best = s; low = s.bottom(); if (any) return s; } }
+    const cells = neatCells(C, mode, rotate); if (mode === 2 && rotate) for (const c of cells) for (const way of c) if (way) for (const v of way) { const t = stampOf(v.u, v.a + 180); v.back = { ...v, a: v.a + 180, t, box: t, real: t }; }
+    const opts = C.map((c, i) => {
+      const r = [], F = mode === 2 && rotate && !i ? (c.length > 1 ? 16 : 5) : 1; if (i > 2) return [{ o: 0, col: 0, p: 1e9, fl: 0, br: 0 }];
+      for (const o of rotate ? [0, 1] : [0]) for (const col of i ? [0, 1] : [1, 0]) {
+        const n = col ? Math.floor(H / cells[i][o][0].box.h) : Math.floor(W / cells[i][o][0].box.w), P = [1e9]; if (!i && rotate && n && N <= 60) for (let p = Math.floor((N - 1) / n) * n; p > 0; p -= n) P.push(p);
+        for (const p of P) for (let fl = 0; fl < F; fl++) for (const sw of F === 16 && p < 1e9 ? [0, 1] : [0]) for (const br of i && !col && c.length > 1 ? [1, 0] : [0]) r.push({ o, col, p, fl: F === 5 ? [0, 1, 4, 5, 0][fl] : fl, br, sw });
+      } return r;
+    });
+    const rest = opts.slice(1).reduce((A, o) => A.flatMap(a => o.map(q => [...a, q])), [[]]);
+    big: for (const a of opts[0]) { if (!neatLay(cells.slice(0, 1), [a], w, h, m, blocks)) continue; for (const b of rest) { if (Date.now() - t0 > ms * (mode + 1) / 3) break big; tidy(); const s = neatLay(cells, [a, ...b], w, h, m, blocks), q = s && s.bottom() * (b.some((v, i) => i < 2 && !v.br && cells[i + 1][0].length > 1) ? 1.06 : 1); if (s && q < low - 1) { best = s; low = q; if (any) return s; } } }
     if (best) return best;
   }
   return best;

@@ -108,7 +108,21 @@ async function shorter(s, us, w, h, m, blocks, rotate, ms, tick) {
 }
 /* bớt hình thừa khỏi tấm đầy, bỏ từ dưới lên */
 function thin(full, us, K, w, h, m, blocks) { const need = new Map(); for (const u of us) need.set(u.key, (need.get(u.key) || 0) + 1); const s = new Sheet(w, h, m, blocks); for (const p of startOf(full, K, m).sort((a, b) => a.y - b.y)) { const k = K[p.i].key, n = need.get(k) || 0; if (n) { need.set(k, n - 1); putAt(s, K[p.i], p.a, p.x, p.y, 0, false); } } return s; }
+/* số hình nhiều nhất của riêng một mẫu trên 1 tấm */
+function capOf(u, w, h, m, blocks, rotate) {
+  let [k] = maxSets([u], w, h, m, blocks, rotate, 1e6, () => { }, 2500); while (k && k < 40 && neat(Array(k + 1).fill(u), w, h, m, blocks, rotate, 1500, true)) k++; return k;
+}
+/* tính cho mọi mẫu cùng lúc -> Map(key, số hình) */
+function caps(units, w, h, m, blocks, rotate) {
+  const K = [...new Map(units.map(u => [u.key, u])).values()], out = new Map(); if (K.length > 24) return out;
+  return new Promise(ok => {
+    const ws = []; let next = 0, live = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) >> 1)); const stop = () => { clearTimeout(tm); for (const w of ws) w.terminate(); ok(out); }, tm = setTimeout(stop, 15000);
+    const give = (x) => { const u = K[next++]; if (!u) { x.terminate(); if (!--live) stop(); return; } x.key = u.key; x.postMessage({ cap: 1, res: RES, u: { key: u.key, w: u.w, h: u.h, outer: u.outer, area: u.area }, w, h, m, blocks, rotate }); };
+    for (let i = live; i--;) { const x = new Worker('chen.js' + self.location.search); ws.push(x); x.onmessage = ({ data }) => { out.set(x.key, data); give(x); }; x.onerror = () => { x.terminate(); if (!--live) stop(); }; give(x); }
+  });
+}
 if (self.location.pathname.endsWith('chen.js')) onmessage = ({ data: d }) => {
+  if (d.cap) { RES = d.res; NFP = new Map(); TT.clear(); postMessage(capOf({ ...d.u, T: new Map() }, d.w, d.h, d.m, d.blocks, d.rotate)); return; }
   RES = d.res; const K = d.kinds.map(k => ({ ...k, T: new Map() })), t0 = Date.now(), one = Math.round(1 / RES); let t = t0, s = d.start, P, ok = false;
   for (const [C, part] of d.steps || [[2, .5], [1, 1]]) {           // lưới 2 mm cho nhanh, rồi 1 mm cho sát
     P = new Press(K, d.W, d.H, d.fixed, C * one, d.seed); P.load(s); ok = P.solve(t0 + d.ms * part, () => { if (Date.now() - t > 400) { t = Date.now(); postMessage({ best: P.best }); } }); s = P.out(); if (ok) break;
