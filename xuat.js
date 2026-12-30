@@ -5,13 +5,13 @@ async function loadData() {
   if (LUT) return; const [b, t] = await Promise.all([fetch('mau.bin'), fetch('khuon.dxf')]); if (!b.ok || !t.ok) throw Error('Không tải được bảng màu, hãy tải lại trang.');
   const u = new Uint8Array(await b.arrayBuffer()); INV = u.subarray(NL ** 3 * 4); DXF = await t.text(); LUT = u.subarray(0, NL ** 3 * 4);
 }
-/* RGB(A) đặt trên nền trắng -> CMYK(+trắng) */
+/* RGB(A) -> CMYK(+trắng) đặt trên nền trắng: đổi màu trước, trộn sau, như Photoshop */
 function toCMYK(s, out, ch) {
   const n = s.length / 4, F = new Float32Array(256), I = new Uint8Array(256), R = NL * NL * 4, G = NL * 4, B = 4; let last = -1, c0 = 0, c1 = 0, c2 = 0, c3 = 0;
   for (let i = 0; i < 256; i++) { const p = i / 255 * (NL - 1); I[i] = Math.min(NL - 2, p | 0); F[i] = p - I[i]; }
   for (let i = 0, a = 0, o = 0; i < n; i++, a += 4, o += ch) {
     const al = s[a + 3]; if (!al) { out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 0; if (ch === 5) out[o + 4] = 255; continue; }
-    let r = s[a], g = s[a + 1], b = s[a + 2]; if (al < 255) { r = (r * al / 255 + 255 - al + .5) | 0; g = (g * al / 255 + 255 - al + .5) | 0; b = (b * al / 255 + 255 - al + .5) | 0; }
+    const r = s[a], g = s[a + 1], b = s[a + 2];
     const id = r << 16 | g << 8 | b;
     if (id !== last) {
       last = id;
@@ -21,7 +21,7 @@ function toCMYK(s, out, ch) {
         c0 = q[0]; c1 = q[1]; c2 = q[2]; c3 = q[3];
       }
     }
-    out[o] = c0; out[o + 1] = c1; out[o + 2] = c2; out[o + 3] = c3; if (ch === 5) { const w = (al - 64) * 2; out[o + 4] = 255 - (w < 0 ? 0 : w > 255 ? 255 : w); }
+    if (al === 255) { out[o] = c0; out[o + 1] = c1; out[o + 2] = c2; out[o + 3] = c3; } else { out[o] = (c0 * al + 127) / 255; out[o + 1] = (c1 * al + 127) / 255; out[o + 2] = (c2 * al + 127) / 255; out[o + 3] = (c3 * al + 127) / 255; } if (ch === 5) { const w = (al - 64) * 2; out[o + 4] = 255 - (w < 0 ? 0 : w > 255 ? 255 : w); }
   }
 }
 function cmykToRGB(c, m, y, k, out, o) {
@@ -58,11 +58,40 @@ function unlzw(src, len) {
 const be = (n, b) => Array.from({ length: b }, (_, i) => n / 2 ** (8 * (b - 1 - i)) & 255);
 const irb = (id, d) => [56, 66, 73, 77, ...be(id, 2), 0, 0, ...be(d.length, 4), ...d, ...(d.length & 1 ? [0] : [])];
 const PS = [...irb(1005, [1, 44, 0, 0, 0, 1, 0, 1, 1, 44, 0, 0, 0, 1, 0, 1]), ...irb(1006, [1, 49]), ...irb(1045, [0, 0, 0, 2, 0, 49, 0, 0]), ...irb(1053, [0, 0, 0, 4]), ...irb(1077, [0, 0, 0, 1, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 2])];
-function ifd(at, W, H, ch, comp, rps, offs, cnts) {
+/* nén PackBits một dòng, ghi vào out từ vị trí p, trả về vị trí mới */
+function packRow(s, a, e, out, p) {
+  while (a < e) {
+    let r = a + 1; while (r < e && r - a < 128 && s[r] === s[a]) r++;
+    if (r - a > 1) { out[p++] = 257 - (r - a); out[p++] = s[a]; a = r; continue; }
+    const h = p++; let n = 0; while (a < e && n < 128 && !(a + 2 < e && s[a] === s[a + 1] && s[a] === s[a + 2])) { out[p++] = s[a++]; n++; } out[h] = n - 1;
+  } return p;
+}
+/* Layer 1 của Photoshop: layer thường, chỗ không có hình là trong suốt, không khoá */
+class Layer {
+  constructor(W, H) { this.W = W; this.H = H; this.y = 0; this.cnt = Array.from({ length: 5 }, () => new Uint8Array(H * 2)); this.parts = [[], [], [], [], []]; this.size = Array(5).fill(2 + 2 * H); }
+  add(D, o, ch, h) {     // D: RGBA của dải, o: CMYK(+trắng) phẳng của dải
+    const W = this.W, n = W * h, P = new Uint8Array(n), out = new Uint8Array(n + Math.ceil(n / 64) + h * 4);
+    for (let c = 0; c < 5; c++) {
+      for (let i = 0, a = 3, q = c - 1; i < n; i++, a += 4, q += ch) { const al = D[a]; if (!c) P[i] = al; else if (!al) P[i] = 255; else if (al === 255) P[i] = 255 - o[q]; else { const v = (o[q] * 255 + (al >> 1)) / al | 0; P[i] = v > 255 ? 0 : 255 - v; } }
+      let p = 0; for (let y = 0; y < h; y++) { const s = p; p = packRow(P, y * W, y * W + W, out, p); const l = p - s, k = (this.y + y) * 2; this.cnt[c][k] = l & 255; this.cnt[c][k + 1] = l >> 8; }
+      this.parts[c].push(out.slice(0, p)); this.size[c] += p;
+    } this.y += h;
+  }
+  async write(sink) {    // trả về số byte đã ghi
+    const le = (v, n) => Array.from({ length: n }, (_, i) => Math.floor(v / 2 ** (8 * i)) & 255), tx = (t) => [...t].map(c => c.charCodeAt(0)), info = (k, d) => [...tx('MIB8'), ...tx(k).reverse(), ...le(d.length, 4), ...d], name = 'Layer 1', z = (n) => Array(n).fill(0);
+    const extra = [...le(0, 4), ...le(40, 4), ...Array.from({ length: 10 }, () => [0, 0, 255, 255]).flat(), name.length, ...tx(name), ...info('luni', [...le(name.length, 4), ...tx(name).flatMap(c => [c, 0]), 0, 0]), ...info('lnsr', tx('ryal')), ...info('lyid', le(2, 4)), ...info('clbl', le(1, 4)), ...info('infx', z(4)), ...info('knko', z(4)), ...info('lspf', z(4)), ...info('lclr', z(8))];
+    const rec = [...le(1, 2), ...z(8), ...le(this.H, 4), ...le(this.W, 4), ...le(5, 2), ...this.size.flatMap((s, c) => [...le(c ? c - 1 : 65535, 2), ...le(s, 4)]), ...tx('MIB8mron'), 255, 0, 8, 0, ...le(extra.length, 4), ...extra], n = rec.length + this.size.reduce((a, b) => a + b, 0); let t = 0;
+    const put = async (b) => { b = b instanceof Uint8Array ? b : new Uint8Array(b); await sink.write(b); t += b.length; };
+    await put([...tx('Adobe Photoshop Document Data Block\0MIB8ryaL'), ...le(n, 4), ...rec]);
+    for (let c = 0; c < 5; c++) { await put([1, 0]); await put(this.cnt[c]); for (const b of this.parts[c]) await put(b); this.parts[c] = null; }
+    await put([...z((4 - n % 4) % 4), ...tx('MIB8ksML'), ...le(14, 4), 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 50, 0, 128, 0, 0, 0, ...tx('MIB8ttaP'), ...z(4)]); return t;
+  }
+}
+function ifd(at, W, H, ch, comp, rps, offs, cnts, ps) {
   const E = [], extra = []; let p = 0; const T = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8 };
-  const tags = [[256, 4, [W]], [257, 4, [H]], [258, 3, Array(ch).fill(8)], [259, 3, [comp]], [262, 3, [5]], [273, 4, offs], [274, 3, [1]], [277, 3, [ch]], [278, 4, [rps]], [279, 4, cnts], [282, 5, [300, 1]], [283, 5, [300, 1]], [284, 3, [1]], [296, 3, [2]], [305, 2, [...'Xep File VTN\0'].map(c => c.charCodeAt(0))], ...(ch === 5 ? [[338, 3, [0]], [34377, 1, PS]] : [])];
+  const tags = [[256, 4, [W]], [257, 4, [H]], [258, 3, Array(ch).fill(8)], [259, 3, [comp]], [262, 3, [5]], [273, 4, offs], [274, 3, [1]], [277, 3, [ch]], [278, 4, [rps]], [279, 4, cnts], [282, 5, [300, 1]], [283, 5, [300, 1]], [284, 3, [1]], [296, 3, [2]], [305, 2, [...'Xep File VTN\0'].map(c => c.charCodeAt(0))], ...(ch === 5 ? [[338, 3, [0]], [34377, 1, PS]] : []), ...(ps ? [[37724, 7, ps]] : [])];
   const base = at + 2 + tags.length * 12 + 4, le = (v, n) => Array.from({ length: n }, (_, i) => v / 2 ** (8 * i) & 255);
-  for (const [id, t, v] of tags) { const n = t === 5 ? v.length / 2 : v.length, sz = t === 5 ? 4 : T[t], d = v.flatMap(x => le(x, sz)); E.push(...le(id, 2), ...le(t, 2), ...le(n, 4)); if (d.length <= 4) { while (d.length < 4) d.push(0); E.push(...d); } else { E.push(...le(base + p, 4)); if (d.length & 1) d.push(0); for (const b of d) extra.push(b); p += d.length; } }
+  for (const [id, t, v] of tags) { if (id === 37724) { E.push(...le(id, 2), ...le(t, 2), ...le(v[1], 4), ...le(v[0], 4)); continue; } const n = t === 5 ? v.length / 2 : v.length, sz = t === 5 ? 4 : T[t], d = v.flatMap(x => le(x, sz)); E.push(...le(id, 2), ...le(t, 2), ...le(n, 4)); if (d.length <= 4) { while (d.length < 4) d.push(0); E.push(...d); } else { E.push(...le(base + p, 4)); if (d.length & 1) d.push(0); for (const b of d) extra.push(b); p += d.length; } }
   return new Uint8Array([...le(tags.length, 2), ...E, 0, 0, 0, 0, ...extra]);
 }
 /* Bỏ mực nằm ngoài nét cắt và viền hình quá 0,4 mm, để khung chỉ mờ không in đè sang hình bên cạnh */
@@ -99,7 +128,7 @@ async function buildTif(sink, lay, sh, mat, tag, useLzw, getArt, tick) {
     if (!Number.isInteger(p.k)) { const n = p.key + '@' + p.k; if (!art.has(n)) art.set(n, rotArt(b, it, p.k, fl)); b = art.get(n); return { b, k: -1, x: Math.round((fl ? lay.w - p.x - rw : p.x) * PX), y: Math.round(p.y * PX), w: b.width, h: b.height }; }
     return { b, k: p.k, x: Math.round((fl ? lay.w - p.x - rw : p.x) * PX), y: Math.round(p.y * PX), w: p.k % 2 ? b.height : b.width, h: p.k % 2 ? b.width : b.height };
   });
-  const FX = (x) => fl ? lay.w - x : x, mk = Math.round(MARK * PX), F = Math.round(TEXT * PX), offs = [], cnts = []; let at = 8;
+  const FX = (x) => fl ? lay.w - x : x, mk = Math.round(MARK * PX), F = Math.round(TEXT * PX), offs = [], cnts = [], ly = Math.max(W, H) <= 30000 ? new Layer(W, H) : null; let at = 8, ps = null;   // Photoshop chỉ nhận layer tới 30000 điểm ảnh
   await sink.write(new Uint8Array(8));
   for (let y0 = 0; y0 < H; y0 += BH) {
     const h = Math.min(BH, H - y0); cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, W, BH); cx.imageSmoothingEnabled = false;
@@ -112,14 +141,15 @@ async function buildTif(sink, lay, sh, mat, tag, useLzw, getArt, tick) {
     cx.fillStyle = '#000'; for (const x of [0, W - mk]) for (const y of [0, H - mk]) cx.fillRect(x, y, mk, mk);
     cx.font = F + 'px Arial, sans-serif'; cx.textBaseline = 'top'; cx.fillText(tag, Math.round((MARK + 3) * PX), Math.round(1.6 * PX));
     for (const t of sh.labels) cx.fillText(t.text, Math.round((fl ? lay.w - t.x - t.w : t.x) * PX), Math.round((t.y + .6) * PX));
-    const o = new Uint8Array(W * h * ch); toCMYK(cx.getImageData(0, 0, W, h).data, o, ch);
+    const o = new Uint8Array(W * h * ch); const D = cx.getImageData(0, 0, W, h).data; toCMYK(D, o, ch); if (ly) ly.add(D, o, ch, h);
     if (useLzw) for (let y = 0; y < h; y += 64) { const z = lzw(o.subarray(y * W * ch, Math.min(h, y + 64) * W * ch)); offs.push(at); cnts.push(z.length); await sink.write(z); at += z.length; }
     else { await sink.write(o); at += o.length; } tick(.15 + .85 * (y0 + h) / H);
   }
   for (const b of art.values()) b.close();
   if (at & 1) { await sink.write(new Uint8Array(1)); at++; }
+  if (ly) { const n = await ly.write(sink); ps = [at, n]; at += n; if (at & 1) { await sink.write(new Uint8Array(1)); at++; } }
   if (at > 4e9) throw Error('Tấm quá lớn cho định dạng TIF.');
-  await sink.write(ifd(at, W, H, ch, useLzw ? 5 : 1, useLzw ? 64 : H, useLzw ? offs : [8], useLzw ? cnts : [W * H * ch]));
+  await sink.write(ifd(at, W, H, ch, useLzw ? 5 : 1, useLzw ? 64 : H, useLzw ? offs : [8], useLzw ? cnts : [W * H * ch], ps));
   await sink.head(new Uint8Array([73, 73, 42, 0, at & 255, at >>> 8 & 255, at >>> 16 & 255, at >>> 24 & 255])); await sink.close();
 }
 /* ---- đọc TIF (CMYK, CMYK + Spot, RGB, xám; không nén, LZW, ZIP) ---- */
