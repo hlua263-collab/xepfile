@@ -100,7 +100,7 @@ async function moreSets(set, k, full, w, h, m, blocks, rotate, limit, ms, tick) 
 async function shorter(s, us, w, h, m, blocks, rotate, ms, tick) {
   if (!pressable(us) || s.labels.length > 1 || s.lines.length) return s; const own = ownAngles(us, w, h, m, rotate, 1000), K = pressKinds(withOwn(us, own), rotate), end = Date.now() + ms, lab = s.labels.map(q => [q.x - 1, q.y - 1, q.w + 2, q.h + 2]), A = us.reduce((a, u) => a + outArea(u), 0); let step = .06;
   while (end - Date.now() > 1500 && step > .012) {
-    const low = s.bottom(), h2 = Math.max(60, Math.floor(low * (1 - step)) + m), B = blocks.filter(b => b[1] < 1).concat(lab), e = blank(w, h2, m, B, false); if (A > e.W * e.H * RES * RES * .92) { step /= 2; continue; }
+    const low = s.bottom(), h2 = Math.max(60, Math.floor(low * (1 - step)) + m), B = blocks.filter(b => b[1] < h / 2).concat(lab), e = blank(w, h2, m, B, false); if (A > e.W * e.H * RES * RES * .92) { step /= 2; continue; }
     const r = await race(K, startOf(s, K, m), e.W, e.H, solidOf(e, 99), Math.min(end - Date.now(), ms * .5), q => tick(1 - (end - Date.now()) / ms)); if (!r) { step /= 2; continue; }
     const z = sheetOf(r, K, w, h, m, blocks.concat(lab)); z.labels = s.labels; if (z.bottom() >= low) break; s = z;
   }

@@ -10,9 +10,6 @@
 body{margin:0;height:100vh;display:grid;grid-template:52px 1fr/430px 1fr;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
 header{grid-column:1/3;display:flex;align-items:center;gap:18px;padding:0 16px;background:var(--acc);color:#fff}
 header b{font-size:17px}
-.tabs{display:flex;gap:4px;background:#0f352b;padding:4px;border-radius:9px}
-.tabs button{border:0;background:none;color:#cfe0d9;padding:7px 16px;border-radius:6px;font-weight:600}
-.tabs button.on{background:#fff;color:var(--acc)}
 header .r{margin-left:auto;display:flex;gap:8px}
 button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:6px 12px;border-radius:7px}
 button:hover{border-color:#9aa39f}button:disabled{opacity:.45;cursor:default}
@@ -37,7 +34,7 @@ input[type=number]{font-variant-numeric:tabular-nums}
 .it input[type=number]{width:62px;padding:3px 5px}
 .w{grid-column:1/4;color:var(--warn);font-size:12.5px}
 .ord{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:9px 11px}
-.ord.on{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}.ord .h{display:flex;gap:6px;align-items:center}
+.ord.on{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}.ord .h{display:flex;gap:6px;align-items:center;margin-bottom:6px}.ord .s{display:flex;gap:6px;align-items:center;margin-bottom:8px}.ord .s select{width:auto}.ord .s input{width:84px}
 .row{display:flex;gap:8px;align-items:center}.row>label{flex:1}
 label.f{display:block;font-size:12.5px;color:var(--mut)}label.c{display:flex;align-items:center;margin:4px 0}
 summary{cursor:pointer;font-weight:600}.g{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
@@ -54,21 +51,18 @@ dialog{border:0;border-radius:12px;padding:18px 20px;width:min(720px,92vw);max-h
 @media(max-width:900px){body{height:auto;display:block}header{flex-wrap:wrap;padding:8px}main{height:85vh}}
 </style></head><body>
 <header><b>Xếp File VTN</b>
- <div class="tabs"><button data-m="bulk">Sản xuất hàng loạt</button><button data-m="custom">Theo yêu cầu</button></div>
  <div class="r"><button id="bset">Thông số</button><button id="bhis">Đã xuất</button></div></header>
 <aside>
  <section><h2>1. Vật liệu</h2><div class="mats" id="mats"></div>
   <label class="f" style="margin-top:10px">Khổ tấm<select id="sz"><option value="std"></option><option value="own">Tự nhập kích thước</option></select></label>
   <div class="row" id="own" style="margin-top:8px"><label class="f">Ngang (mm)<input type="number" id="w" min="100" max="1300"></label><label class="f">Dọc (mm)<input type="number" id="h" min="100" max="3000"></label></div></section>
- <section><h2 id="t2">2. Hình</h2>
-  <div class="drop" id="drop"><button id="pf">Chọn file</button><button id="pd">Chọn thư mục</button><div id="dhint"></div></div>
+ <section><h2>2. Hình và số lượng</h2>
+  <div class="drop" id="drop"><button id="pf">Chọn file</button><button id="pd">Chọn thư mục</button><div>hoặc kéo thả vào đây. Mỗi thư mục thành 1 đơn, file lẻ vào đơn đang chọn.<br>Tên file có _SL2 là 2 hình mỗi bộ, _KTDOC12cm là cao 12 cm.</div></div>
   <input type="file" id="ff" multiple hidden accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.ai,.pdf"><input type="file" id="fd" webkitdirectory hidden>
   <label class="c mut"><input type="checkbox" id="keep">Giữ nguyên nền ảnh, cắt theo khung chữ nhật</label><div id="up" class="mut" role="status"></div><div class="mut" style="font-size:12.5px">Hình được xử lý ngay trên máy này, không tải lên mạng.</div>
   <div id="allh" style="margin-top:10px" hidden><label class="f" for="ah">Chiều cao chung cho tất cả hình (mm)</label><div class="row"><input type="number" id="ah" min="3" max="3000" step="any" placeholder="Ví dụ 120"><button id="ahb" style="white-space:nowrap">Áp dụng</button></div></div></section>
  <section id="list" style="display:grid;gap:8px"></section>
- <section id="bulkset"><h2>3. Số lượng</h2>
-  <div class="row"><select id="by" aria-label="Tính theo"><option value="sets">Số bộ cần làm</option><option value="sheets">Số tấm, xếp đầy tấm</option></select><input type="number" id="count" min="1" value="1" style="width:110px" aria-label="Số lượng"></div>
-  <p class="mut" style="margin:6px 0 0">1 bộ gồm tất cả hình ở trên, mỗi hình theo số lượng đã ghi. Các tấm giống nhau chỉ xuất 1 file in kèm số tấm.</p></section>
+ <label class="c" id="spl" hidden><input type="checkbox" id="split">Không xếp chung các đơn, mỗi đơn tấm riêng</label>
  <button class="p" id="go" style="padding:11px;font-size:15px">Xếp file</button>
 </aside>
 <main>
@@ -92,4 +86,4 @@ dialog{border:0;border-radius:12px;padding:18px 20px;width:min(720px,92vw);max-h
  <div id="h_msg" class="err" role="status" style="margin-top:8px"></div>
  <div class="row" style="margin-top:14px;justify-content:flex-end"><button id="h_clr" style="margin-right:auto">Xoá hết lỗ</button><button data-close>Huỷ</button><button class="p" id="h_ok">Lưu</button></div></dialog>
 <dialog id="dhis"><div class="row"><h2 style="font-size:17px;flex:1">Đã xuất</h2><button data-close>Đóng</button></div><div id="his"></div></dialog>
-<script src="app.js?v=12"></script></body></html>
+<script src="app.js?v=13"></script></body></html>

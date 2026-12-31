@@ -95,34 +95,87 @@ async function shapeOf(q, s, off, items, cache) {
   const dpi = q.px[0] / w * 25.4, warn = [...G.warn]; if (G.parts > 1) warn.push(`Hình có ${G.parts} mảnh rời, mỗi mảnh cắt riêng. Muốn dính liền thì tăng "Nối mảnh rời" trong Thông số.`); if (dpi < 150) warn.push(`Ảnh chỉ đạt ${dpi.toFixed(0)} DPI ở cỡ này, in ra có thể mờ.`);
   items[key] = { id: q.id, name: q.name, w, h, holes, hd, ring, cuts: G.cuts, print: G.print, area: G.area, warn }; return cache[key] = { key, w, h, area: G.area, outer: G.outer, T: new Map() };
 }
-async function build({ req, mat, s }, tick) {
-  const t0 = Date.now(), off = s.offsets[req.material], w = +req.w, h = +req.h, m = s.margin_mm; if (!(w >= 100 && w <= 1300 && h >= 100 && h <= 3000)) throw Error('Khổ ngang phải từ 100 đến 1300 mm, khổ dọc từ 100 đến 3000 mm.');
-  NFP = new Map(); TT.clear(); RES = .5; const items = {}, cache = {}, notes = [], all = req.mode === 'bulk' ? req.items : req.orders.flatMap(o => o.items); let n = 0;
-  for (const q of all) { tick(.5 * n++ / all.length, 'Đang dò viền'); await shapeOf(q, s, off, items, cache); }
-  const big = Object.values(items).reduce((a, i) => Math.max(a, Math.hypot(i.w, i.h)), 0); RES = big <= 160 ? .25 : .5;
-  const c = MARK + 1, tw = textW('goc   tam 99 (in 999 tam)') + 4, B = [[0, 0, c, c], [w - c, 0, c, c], [0, h - c, c, c], [w - c, h - c, c, c], [mat.mirror ? w - c - tw : c, 0, tw, c - 1]];
-  const unit = (q) => Array(Math.max(0, Math.round(q.qty))).fill(cache[`${q.id}|${+(+q.w_mm).toFixed(2)}|${q.hk || 0}`]), tooBig = 'Có hình lớn hơn khổ tấm. Hãy giảm kích thước hoặc đổi khổ.', MAXU = 6000; let out, orders = [], sets = null, name; tick(.5, 'Đang xếp');
-  if (req.mode === 'bulk') {
-    const one = req.items.flatMap(unit); if (!one.length) throw Error('Chưa có hình nào để xếp.'); const by = req.by === 'sheets', want = Math.max(1, Math.round(req.count) || 1);
-    const lim = by ? 1e6 : want, find = 'Đang tìm cách xếp nhiều hình nhất'; const room = (w - 2 * m) * (h - 2 * m), over = sumArea(one) >= room; let [k, full] = over ? [0, null] : maxSets(one, w, h, m, B, s.rotate, lim, q => tick(.5 + Math.min(1, q) * .1, find), w * h / one.reduce((a, u) => a + u.area, 0) * one.length < 250 ? 6000 : 12000);
-    const many = (n) => Array(n).fill(one).flat(), tidyUp = (n, x, slack) => { const z = neat(many(n), w, h, m, B, s.rotate, 8000); return z && (slack || z.bottom() <= x.bottom() * 1.02 + 2) ? z : x; };
-    for (let z; k && k < lim && one.length * (k + 1) <= 300 && (z = neat(many(k + 1), w, h, m, B, s.rotate, 2500, true)); k++) full = z;
-    if (!over) [k, full] = await moreSets(one, k, full, w, h, m, B, s.rotate, lim, 28000, q => tick(.6 + Math.min(1, q) * .2, find)); if (k) full = tidyUp(k, full, true); const sat = q => tick(.8 + Math.min(1, q) * .15, 'Đang xếp sát lại'); out = [];
-    if (!k) { if (want * one.length > MAXU) throw Error('Một bộ không vừa 1 tấm và số lượng quá lớn. Hãy giảm số bộ.'); const us = []; for (let i = 0; i < want; i++) us.push(...one); 
-      let z = neatSheets(us, w, h, m, B, s.rotate, q => tick(.55 + q * .3, 'Đang xếp từng mẫu')); const nz = z ? z.reduce((a, q) => a + q[1], 0) : 1e6;
-      if (nz > Math.ceil(sumArea(us) / room / .9)) { const [sh, lost] = bestPack([{ units: us }], w, h, m, B, s.rotate, 9000, sat); if (lost) throw Error(tooBig); if (sh.length < nz) { const same = new Map(); for (const x of sh) { const k = x.items.map(p => p.key).sort().join(); same.has(k) ? same.get(k)[1]++ : same.set(k, [x, 1]); } z = [...same.values()]; if (nz < 1e6) notes.push(`Xếp thẳng hàng từng mẫu phải dùng ${nz} tấm, nên đã xếp lồng nhau để còn ${sh.length} tấm.`); } }     // còn khả năng bớt được tấm: thử thêm cách lồng nhau
-      out = z; sets = want; notes.push('Một bộ lớn hơn 1 tấm nên các bộ được xếp nối qua nhiều tấm.'); }
-    else {
-      const last = async (n) => { const us = Array(n).fill(one).flat(), [r, lost] = bestPack([{ units: us }], w, h, m, B, s.rotate, 9000, sat), z = thin(full, us, pressKinds(us, s.rotate), w, h, m, B); let x = r; if (lost || r.length > 1 || z.bottom() < r[0].bottom()) x = [z]; return [[tidyUp(n, await shorter(x[0], us, w, h, m, B, s.rotate, 14000, sat)), 1]]; };
-      const copies = by ? want : Math.floor(want / k), rest = by ? 0 : want % k; sets = k * copies + rest; if (want === k && !by) out = await last(k); else if (copies) out.push([full, copies]); if (rest) out.push(...await last(rest)); if (by || want > k) notes.push(`Mỗi tấm đầy chứa ${k} bộ.`); }
-    name = 'san xuat';
-  } else {
-    const todo = []; for (const o of req.orders) { const us = o.items.flatMap(unit); if (!us.length) continue; const code = String(o.code || '').trim().slice(0, 40); orders.push({ code, count: us.length }); todo.push({ units: us, label: code ? [code, textW(code) + 1, TEXT * 1.2] : null }); }
-    if (!todo.length) throw Error('Chưa có hình nào để xếp.'); if (todo.reduce((a, o) => a + o.units.length, 0) > MAXU) throw Error(`Quá ${MAXU} hình trong một lần xếp. Hãy tách bớt đơn.`);
-    const [sh, lost] = bestPack(todo, w, h, m, B, s.rotate, 9000, q => tick(.6 + Math.min(1, q) * .35, 'Đang xếp sát lại')); if (lost) throw Error(tooBig); if (todo.length === 1 && sh.length === 1) { const us = todo[0].units, x = await shorter(sh[0], us, w, h, m, B, s.rotate, 14000, q => tick(.95, 'Đang xếp sát lại')), z = neat(us, w, h, m, B.concat(x.labels.map(q => [q.x - 1, q.y - 1, q.w + 2, q.h + 2])), s.rotate), ok = z && z.bottom() <= x.bottom() * 1.02 + 2; if (ok) z.labels = x.labels; sh[0] = ok ? z : x; } out = sh.map(x => [x, 1]); name = orders.filter(o => o.code).map(o => orders.length > 1 && /^[\d .]{8,}$/.test(o.code) ? o.code.slice(-4) : o.code).join(',') || 'don le';
+const BAND = 5, MAXU = 6000, tooBig = 'Có hình lớn hơn khổ tấm. Hãy giảm kích thước hoặc đổi khổ.', hold = (q) => [q.x - 1, q.y - 1, q.w + 2, q.h + 2], times = (us, n) => Array(n).fill(us).flat();
+/* mép dưới của tấm, tính theo khung hình */
+const tall = (x, items) => x.items.reduce((r, p) => { const i = items[p.key], a = p.k * Math.PI / 2; return Math.max(r, p.y + Math.abs(Math.sin(a)) * i.w + Math.abs(Math.cos(a)) * i.h); }, 0);
+/* một đơn không chung tấm với đơn khác -> [[[tấm, số bản]], số bộ, ghi chú] */
+async function solo(one, want, by, w, h, m, B, rotate, tick, quick) {
+  const lim = by ? 1e6 : want, area = sumArea(one), room = (w - 2 * m) * (h - 2 * m), over = area >= room, find = 'Đang tìm cách xếp nhiều hình nhất', sat = q => tick(.75 + Math.min(1, q) * .25, 'Đang xếp sát lại'), notes = []; let z;
+  if (quick && !by && want * one.length <= 300 && (z = neat(times(one, want), w, h, m, B, rotate, 3000))) return [[[z, 1]], want, notes];
+  let [k, full] = over ? [0, null] : maxSets(one, w, h, m, B, rotate, lim, q => tick(Math.min(1, q) * .25, find), w * h / area * one.length < 250 ? 6000 : 12000);
+  const tidyUp = (n, x, slack) => { const z = neat(times(one, n), w, h, m, B, rotate, 8000); return z && (slack || z.bottom() <= x.bottom() * 1.02 + 2) ? z : x; };
+  for (; k && k < lim && one.length * (k + 1) <= 300 && (z = neat(times(one, k + 1), w, h, m, B, rotate, 2500, true)); k++) full = z;
+  if (!over) [k, full] = await moreSets(one, k, full, w, h, m, B, rotate, lim, 28000, q => tick(.25 + Math.min(1, q) * .45, find));
+  if (k) {
+    full = tidyUp(k, full, true); const out = [], copies = by ? want : Math.floor(want / k), rest = by ? 0 : want % k;
+    const last = async (n) => { const us = times(one, n), [r, lost] = bestPack([{ units: us }], w, h, m, B, rotate, 9000, sat), z = thin(full, us, pressKinds(us, rotate), w, h, m, B), x = lost || r.length > 1 || z.bottom() < r[0].bottom() ? z : r[0]; return [tidyUp(n, await shorter(x, us, w, h, m, B, rotate, 14000, sat)), 1]; };
+    if (want === k && !by) out.push(await last(k)); else if (copies) out.push([full, copies]); if (rest) { z = quick && neat(times(one, rest), w, h, m, B, rotate, 3000); out.push(z ? [z, 1] : await last(rest)); } if (by || want > k) notes.push(`Mỗi tấm đầy chứa ${k} bộ.`); return [out, k * copies + rest, notes];
   }
-  tick(.96, 'Đang tính số hình từng mẫu'); for (const [key, n] of await caps(Object.values(cache), w, h, m, B, s.rotate)) items[key].cap = n;
-  NFP = new Map(); TT.clear(); L = finish({ id: Date.now().toString(36), material: req.material, mode: req.mode, name, w, h, set: { margin_mm: m, trim: s.trim }, items, orders, sets, notes, sheets: out.map(([x, copies]) => ({ copies, items: x.items, labels: x.labels, lines: x.lines })) });
+  if (want * one.length > MAXU) throw Error('Một bộ không vừa 1 tấm và số lượng quá lớn. Hãy giảm số bộ.');
+  const us = times(one, want); z = neatSheets(us, w, h, m, B, rotate, q => tick(.1 + q * .65, 'Đang xếp từng mẫu')); const nz = z ? z.reduce((a, q) => a + q[1], 0) : 1e6;
+  if (nz > Math.ceil(area * want / room / .9)) {     // còn khả năng bớt được tấm: thử thêm cách lồng nhau
+    const [sh, lost] = bestPack([{ units: us }], w, h, m, B, rotate, 9000, sat); if (lost) throw Error(tooBig);
+    if (sh.length < nz) { const same = new Map(); for (const x of sh) { const k = x.items.map(p => p.key).sort().join(); same.has(k) ? same.get(k)[1]++ : same.set(k, [x, 1]); } z = [...same.values()]; if (nz < 1e6) notes.push(`Xếp thẳng hàng từng mẫu phải dùng ${nz} tấm, nên đã xếp lồng nhau để còn ${sh.length} tấm.`); }
+  }
+  return [z, want, [...notes, 'Một bộ lớn hơn 1 tấm nên các bộ được xếp nối qua nhiều tấm.']];
+}
+/* khoảng trống lớn nhất bên phải đơn vừa xếp -> [x, y] hoặc null */
+function notch(z, tag, y0, w, m) {
+  const bs = z.boxes.map(q => [m + q[2] * RES, m + q[3] * RES]); if (tag) bs.push([tag.x + tag.w, tag.y + tag.h]); const low = Math.max(...bs.map(b => b[1])); let best = 0, at = null;
+  for (const y of new Set([y0 - BAND, ...bs.map(b => b[1]).filter(v => v < low).sort((a, b) => a - b)])) { const x = Math.max(...bs.filter(b => b[1] > y).map(b => b[0])) + BAND, a = (w - x) * (low - y - BAND); if (w - x >= 60 && low - y - BAND >= 30 && a > best) { best = a; at = [x, y + BAND]; } }
+  return at;
+}
+/* mỗi đơn một dải ngang hoặc nằm bên phải đơn trước, trong đơn xếp từng mẫu một -> các tấm, hoặc null nếu có đơn không xếp gọn được */
+function bands(todo, top, w, h, m, B, rotate) {
+  const out = [], ms = Math.max(800, Math.min(4000, 12000 / todo.length)), c = MARK + 1, half = BAND / 2, area = todo.map(o => sumArea(o.units));
+  const fit = (i, x, y, tag, extra) => { if (area[i] > (h - y - m) * (w - x - m) * .94 || y > h - 30) return null; const z = neat(todo[i].units, w, h, m, [...B, ...extra, ...(tag ? [hold(tag)] : [])], rotate, ms); return z && [z, Math.max(z.bottom(), tag ? tag.y + tag.h + 1 : 0), tag]; };
+  for (const i of todo.map((_, i) => i).sort((a, b) => area[b] - area[a])) {
+    const lab = todo[i].label, mark = (x, y) => lab && { text: lab[0], x, y, w: lab[1], h: lab[2], order: i }; let r = null, s = null;
+    for (const q of out) {
+      const y = q.low + BAND, [nx, ny] = q.at || []; let side = null; r = fit(i, 0, y, mark(c + 1, y + 1), [[0, 0, w, y]]);
+      if (q.at && (!lab || nx + lab[1] + 2 < w - c)) side = fit(i, nx, ny, mark(nx + 1, Math.max(ny, c) + 1), [[0, 0, nx, h], [0, 0, w, ny]]);
+      if (side && (!r || Math.max(q.low, side[1]) <= r[1])) {
+        r = side; if (q.cut < q.low) { q.lines.push([[0, q.low + half], [nx - half, q.low + half], ...(ny > half ? [[nx - half, ny - half], [w, ny - half]] : [[nx - half, 0]])]); q.cut = q.low; } else q.lines.push([[nx - half, ny - half], [w, ny - half]]);     // đơn đầu tiên nằm bên phải: vạch gấp khúc
+        q.low = Math.max(q.low, r[1]); q.at = [nx, r[1] + BAND];
+      } else if (r) { q.lines.push([[q.cut === q.low ? nx - half : 0, y - half], [w, y - half]]); q.low = r[1]; q.at = notch(r[0], r[2], y, w, m); } else continue;
+      q.items.push(...r[0].items); s = q; break;
+    }
+    if (!s) { r = fit(i, 0, 0, lab && { ...top(lab), order: i }, []); if (!r) return null; s = r[0]; s.low = r[1]; s.cut = 0; s.at = notch(s, r[2], 0, w, m); out.push(s); }
+    for (const p of r[0].items) p.order = i; if (r[2]) s.labels.push(r[2]);
+  }
+  for (const s of out) s.lines = s.lines.map(l => l.map(p => p.map(v => +v.toFixed(2)))); return out;
+}
+async function build({ req, mat, s }, tick) {
+  const t0 = Date.now(), off = s.offsets[req.material], w = +req.w, h = +req.h, m = s.margin_mm, rot = s.rotate; if (!(w >= 100 && w <= 1300 && h >= 100 && h <= 3000)) throw Error('Khổ ngang phải từ 100 đến 1300 mm, khổ dọc từ 100 đến 3000 mm.');
+  NFP = new Map(); TT.clear(); RES = .5; const items = {}, cache = {}, notes = [], all = req.orders.flatMap(o => o.items); let n = 0;
+  for (const q of all) { tick(.4 * n++ / all.length, 'Đang dò viền'); await shapeOf(q, s, off, items, cache); }
+  const unit = (q) => Array(Math.max(0, Math.round(q.qty))).fill(cache[`${q.id}|${+(+q.w_mm).toFixed(2)}|${q.hk || 0}`]), todo = [];
+  for (const o of req.orders) { const one = o.items.flatMap(unit), code = String(o.code || '').trim().slice(0, 40); if (one.length) todo.push({ one, code, by: o.by === 'sheets', want: Math.max(1, Math.round(o.count) || 1), label: code ? [code, textW(code) + 1, TEXT * 1.2] : null }); } if (!todo.length) throw Error('Chưa có hình nào để xếp.');
+  const big = Object.values(items).reduce((a, i) => Math.max(a, Math.hypot(i.w, i.h)), 0); RES = big <= 160 ? .25 : .5;
+  const c = MARK + 1, tw = textW('goc   tam 99 (in 999 tam)') + 4, tx = mat.mirror ? w - c - tw : c, B = [[0, 0, c, c], [w - c, 0, c, c], [0, h - c, c, c], [w - c, h - c, c, c], [tx, 0, tw, c - 1]]; tick(.4, 'Đang xếp');
+  /* mã đơn nằm cùng hàng với chữ số tấm; tấm hẹp quá thì xuống dòng dưới */
+  const top = (lab) => { const x = mat.mirror ? tx - lab[1] - 2 : tx + tw + 1, fits = c < x && x + lab[1] + 1 < w - c; return { text: lab[0], x: fits ? x : m + 1, y: fits ? 1 : c + 1, w: lab[1], h: lab[2], order: 0 }; };
+  let part = 0; const parts = todo.length, alone = async (o, quick) => {
+    const tag = o.label && top(o.label), at = .4 + .5 * Math.min(part, parts - 1) / parts; part++; const [r, sets, ns] = await solo(o.one, o.want, o.by, w, h, m, tag ? [...B, hold(tag)] : B, rot, (q, t) => tick(at + .5 * Math.min(1, q) / parts, t), quick);
+    o.sets = sets; for (const [x] of r) x.labels = tag ? [tag] : []; notes.push(...ns.map(n => (parts > 1 ? `${o.code || 'Đơn không mã'}: ` : '') + n)); return r;
+  };
+  const out = [], pool = [], room = (w - 2 * m) * (h - 2 * m);
+  if (parts === 1 || req.split) for (const o of todo) out.push(...await alone(o, parts > 2));
+  else {
+    for (const o of todo) {                // phần đầy tấm xếp riêng, phần lẻ mới ghép chung với đơn khác
+      if (!o.by && sumArea(o.one) * o.want <= room * .8) { pool.push({ units: times(o.one, o.want), label: o.label, o }); continue; }
+      const r = await alone(o, true), e = r[r.length - 1]; if (!o.by && e[1] === 1 && tall(e[0], items) < h * .85) { r.pop(); pool.push({ units: e[0].items.map(p => cache[p.key]), label: o.label, own: e[0], o }); } out.push(...r);
+    }
+    if (pool.reduce((a, p) => a + p.units.length, 0) > MAXU) throw Error(`Quá ${MAXU} hình trong một lần xếp. Hãy tách bớt đơn.`);
+    if (pool.length === 1) out.push(...pool[0].own ? [[pool[0].own, 1]] : await alone(pool[0].o));
+    else if (pool.length) {
+      const P = pool.map(({ units, label }) => ({ units, label })); let [sh, lost] = bestPack(P, w, h, m, B, rot, 9000, q => tick(.7 + Math.min(1, q) * .15, 'Đang ghép các đơn')); if (lost) throw Error(tooBig);
+      const z = bands(P, top, w, h, m, B, rot); if (z && (z.length < sh.length || z.length === sh.length && z[z.length - 1].low <= sh[sh.length - 1].bottom() * 1.1 + 5)) sh = z; out.push(...sh.map(x => [x, 1]));
+    }
+  }
+  const name = todo.filter(o => o.code).map(o => parts > 1 && /^[\d .]{8,}$/.test(o.code) ? o.code.slice(-4) : o.code).join(',') || 'san xuat';
+  tick(.96, 'Đang tính số hình từng mẫu'); for (const [key, n] of await caps(Object.values(cache), w, h, m, B, rot)) items[key].cap = n;
+  NFP = new Map(); TT.clear(); L = finish({ id: Date.now().toString(36), material: req.material, name, w, h, set: { margin_mm: m, trim: s.trim }, items, orders: todo.map(o => ({ code: o.code, count: o.one.length })), sets: parts === 1 ? todo[0].sets : null, notes, sheets: out.map(([x, copies]) => ({ copies, items: x.items, labels: x.labels, lines: x.lines })) });
   L.seconds = +((Date.now() - t0) / 1000).toFixed(1); return L;
 }
 function update({ id, sheets }) { if (!L || L.id !== id) throw Error('Bản xếp đã cũ, hãy bấm Xếp file lại.'); sheets.forEach((q, i) => L.sheets[i].items = q.map(p => ({ ...p, k: ((p.k % 4) + 4) % 4 }))); return { sheets: finish(L).sheets }; }

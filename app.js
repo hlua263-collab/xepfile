@@ -1,10 +1,13 @@
 'use strict';
 const $=i=>document.getElementById(i),el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
 const NUM={gap_mm:'Khe giữa 2 nét cắt',print_gap_mm:'Khe giữa 2 vùng in',margin_mm:'Lề khổ',smooth_mm:'Làm mượt nét cắt',join_mm:'Nối mảnh rời cách nhau dưới',min_hole_mm:'Lỗ nhỏ nhất được cắt'};
-const V='12',M={"ply_trang": {"name": "Plywood 3mm phủ trắng", "file": "ply phu trang", "w": 1180, "h": 790, "white": false, "mirror": false}, "ply_thuong": {"name": "Plywood 3mm thường", "file": "go thuong 3", "w": 1180, "h": 790, "white": true, "mirror": false}, "basswood": {"name": "Basswood", "file": "bw 3", "w": 890, "h": 890, "white": true, "mirror": false}, "mica": {"name": "Mica", "file": "mica 3", "w": 1180, "h": 790, "white": true, "mirror": true}},DEF={"gap_mm": 1.0, "print_gap_mm": 1.0, "margin_mm": 1.0, "smooth_mm": 0.4, "join_mm": 0.0, "min_hole_mm": 4.0, "rotate": true, "trim": true, "tif_lzw": false, "offsets": {"ply_trang": -2.0, "ply_thuong": -1.0, "basswood": -1.0, "mica": 1.0}, "download": false};
+const V='13',M={"ply_trang": {"name": "Plywood 3mm phủ trắng", "file": "ply phu trang", "w": 1180, "h": 790, "white": false, "mirror": false}, "ply_thuong": {"name": "Plywood 3mm thường", "file": "go thuong 3", "w": 1180, "h": 790, "white": true, "mirror": false}, "basswood": {"name": "Basswood", "file": "bw 3", "w": 890, "h": 890, "white": true, "mirror": false}, "mica": {"name": "Mica", "file": "mica 3", "w": 1180, "h": 790, "white": true, "mirror": true}},DEF={"gap_mm": 1.0, "print_gap_mm": 1.0, "margin_mm": 1.0, "smooth_mm": 0.4, "join_mm": 0.0, "min_hole_mm": 4.0, "rotate": true, "trim": true, "tif_lzw": false, "offsets": {"ply_trang": -2.0, "ply_thuong": -1.0, "basswood": -1.0, "mica": 1.0}, "download": false};
 let S=structuredClone(DEF),L=null,cur=0,sel=-1,undo=[],busy=false,Z=1,ox=0,oy=0,seq=0;
-let U={mode:'bulk',mat:'ply_trang',kho:{},bulk:[],orders:[{code:'',items:[]}],act:0,by:'sets',count:1};
+const blankO=()=>({code:'',items:[],by:'sets',count:1});let U={mat:'ply_trang',kho:{},orders:[blankO()],act:0,split:false},moved='';
 try{U={...U,...JSON.parse(localStorage.xepfile||'{}')};const s=JSON.parse(localStorage.xepfile_set||'{}');if(!s.khe1&&s.gap_mm==2)s.gap_mm=1;s.khe1=1;if(!s.le1&&s.margin_mm==5)s.margin_mm=1;s.le1=1;S={...S,...s,offsets:{...S.offsets,...s.offsets}}}catch{}
+/* danh sách lưu từ bản còn 2 mục: hàng loạt thành đơn đầu tiên */
+if(U.bulk){const o=U.orders.filter(o=>o.items.length);if(U.bulk.length&&o.length)moved='Danh sách của 2 mục cũ đã gộp lại. Hãy xoá đơn không cần nữa.';U.orders=[...(U.bulk.length?[{code:'',items:U.bulk,by:U.by,count:U.count}]:[]),...o];U.act=0;for(const k of['mode','bulk','by','count'])delete U[k]}
+if(!U.orders.length)U.orders=[blankO()];U.orders=U.orders.map(o=>({...blankO(),...o}));
 const keep=()=>{try{localStorage.xepfile=JSON.stringify(U)}catch{}};
 /* ---- luồng xử lý nền ---- */
 const wk=new Worker('may.js?v='+V),wait=new Map;let wn=0;
@@ -26,7 +29,7 @@ const side=(i,d)=>{const e=$(i),v=+e.value;return v?Math.max(+e.min,Math.min(+e.
 for(const i of['w','h'])$(i).onchange=()=>{U.kho[U.mat]=[side('w',M[U.mat].w),side('h',M[U.mat].h)];mats();stale()};
 
 const setH=(it,n)=>{it.h_mm=+n.toFixed(2);it.w_mm=+(n*it.px[0]/it.px[1]).toFixed(2);it.warn=(it.warn||[]).filter(w=>!w.startsWith('File không ghi DPI'))};
-const shown=()=>U.mode=='bulk'?U.bulk:U.orders.flatMap(o=>o.items);
+const shown=()=>U.orders.flatMap(o=>o.items);
 $('ahb').onclick=()=>{const n=+$('ah').value;if(!(n>=3&&n<=3000))return say('Chiều cao phải từ 3 đến 3000 mm.',1);say('');shown().forEach(i=>setH(i,n));render();stale()};
 $('ah').onkeydown=e=>{if(e.key=='Enter')$('ahb').click()};
 function row(it,arr){const num=(v,f,t,min=1,step='any')=>{const i=el('input',{type:'number',value:v,min,step,title:t});i.setAttribute('aria-label',t+' '+it.name);i.onchange=()=>{const n=+i.value;if(n>=min)f(n);render();stale()};return i};
@@ -35,16 +38,15 @@ function row(it,arr){const num=(v,f,t,min=1,step='any')=>{const i=el('input',{ty
  const d=el('div',{className:'it'},timg(it.id),el('div',{className:'n',title:it.name},it.name),x,
  el('div',{className:'f'},'SL',num(it.qty,n=>it.qty=Math.round(n),'Số lượng',1,1),'Cao',num(it.h_mm,n=>setH(it,n),'Chiều cao mm',3),el('span',{title:'Chiều rộng tự tính theo tỉ lệ hình',style:'white-space:nowrap'},`mm × rộng ${fmt(it.w_mm)} mm`),ho));
  for(const w of[...(it.warn||[]),...(L?.items[`${it.id}|${it.w_mm}|${hk(it)}`]?.warn||L?.items[`${it.id}|${it.w_mm.toFixed(1)}|${hk(it)}`]?.warn||[])])d.append(el('div',{className:'w'},w));const cap=(L?.items[`${it.id}|${it.w_mm}|${hk(it)}`]||L?.items[`${it.id}|${it.w_mm.toFixed(1)}|${hk(it)}`])?.cap;if(cap)d.append(el('div',{className:'w',style:'color:var(--acc)'},`Riêng mẫu này: 1 tấm ${L.w} × ${L.h} xếp được ${cap} hình`));return d}
-function render(){document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('on',b.dataset.m==U.mode)});const B=U.mode=='bulk';$('bulkset').hidden=!B;$('allh').hidden=!shown().length;$('t2').textContent=B?'2. Hình trong 1 bộ':'2. Các đơn cần làm';
- $('dhint').textContent=B?'hoặc kéo thả vào đây. Tên file có _SL2 là 2 hình mỗi bộ, _KTDOC12cm là cao 12 cm.':'hoặc kéo thả vào đây. Mỗi thư mục thành 1 đơn, file lẻ vào đơn đang chọn.';
- if(B)$('list').replaceChildren(...U.bulk.map(i=>row(i,U.bulk)));
- else{U.act=Math.max(0,Math.min(U.act,U.orders.length-1));$('list').replaceChildren(...U.orders.map((o,n)=>{const c=el('input',{value:o.code,placeholder:'SĐT hoặc mã đơn',maxLength:40});c.oninput=()=>{o.code=c.value;stale()};const x=el('button',{className:'x',textContent:'×',title:'Xoá đơn này'});x.onclick=e=>{e.stopPropagation();U.orders.splice(n,1);if(!U.orders.length)U.orders.push({code:'',items:[]});render();stale()};
-  const d=el('div',{className:'ord'+(n==U.act?' on':'')},el('div',{className:'h'},c,el('span',{className:'mut',style:'white-space:nowrap'},o.items.reduce((a,i)=>a+i.qty,0)+' hình'),x),...o.items.map(i=>row(i,o.items)));d.addEventListener('focusin',()=>pick(n,d));d.addEventListener('pointerdown',()=>pick(n,d));return d}),
-  Object.assign(el('button',{textContent:'+ Thêm đơn'}),{onclick(){U.orders.push({code:'',items:[]});U.act=U.orders.length-1;render();keep()}}))}
- $('by').value=U.by;$('count').value=U.count;keep()}
+function render(){$('allh').hidden=!shown().length;$('spl').hidden=U.orders.length<2;$('split').checked=U.split;U.act=Math.max(0,Math.min(U.act,U.orders.length-1));
+ $('list').replaceChildren(...U.orders.map((o,n)=>{const c=el('input',{value:o.code,placeholder:'Mã đơn hoặc SĐT, để trống cũng được',maxLength:40});c.setAttribute('aria-label','Mã đơn '+(n+1));c.oninput=()=>{o.code=c.value;stale()};
+  const x=el('button',{className:'x',textContent:'×',title:'Xoá đơn này'});x.onclick=e=>{e.stopPropagation();U.orders.splice(n,1);if(!U.orders.length)U.orders.push(blankO());render();stale()};
+  const by=el('select',{},el('option',{value:'sets'},'Số bộ cần làm'),el('option',{value:'sheets'},'Số tấm, xếp đầy tấm'));by.value=o.by;by.setAttribute('aria-label','Tính theo');by.onchange=()=>{o.by=by.value;render();stale()};
+  const q=el('input',{type:'number',min:1,step:1,value:o.count});q.setAttribute('aria-label','Số lượng của đơn '+(n+1));q.onchange=()=>{o.count=Math.max(1,Math.round(+q.value||1));render();stale()};
+  const k=o.items.reduce((a,i)=>a+i.qty,0),d=el('div',{className:'ord'+(n==U.act?' on':'')},el('div',{className:'h'},c,x),el('div',{className:'s'},by,q,el('span',{className:'mut'},!k?'':o.by=='sheets'?`${fmt(k)} hình mỗi bộ`:o.count>1?`${fmt(k)} × ${fmt(o.count)} = ${fmt(k*o.count)} hình`:`${fmt(k)} hình`)),...(o.items.length?o.items.map(i=>row(i,o.items)):[el('div',{className:'mut'},'Chưa có hình.')]));d.addEventListener('focusin',()=>pick(n,d));d.addEventListener('pointerdown',()=>pick(n,d));return d}),
+  Object.assign(el('button',{textContent:'+ Thêm đơn'}),{onclick(){U.orders.push(blankO());U.act=U.orders.length-1;render();keep()}}));keep()}
 function pick(n,d){U.act=n;document.querySelectorAll('.ord').forEach(q=>q.classList.toggle('on',q==d))}
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{if(U.mode!=b.dataset.m){U.mode=b.dataset.m;render();stale()}});
-$('by').onchange=()=>{U.by=$('by').value;stale()};$('count').onchange=()=>{U.count=Math.max(1,Math.round(+$('count').value||1));$('count').value=U.count;stale()};
+$('split').onchange=()=>{U.split=$('split').checked;stale()};
 
 /* AI/PDF: vẽ trang đầu ở 300 DPI, nền trong suốt */
 let pdfjs;
@@ -58,20 +60,19 @@ async function toImage(f){if(!/\.(ai|pdf)$/i.test(f.name))return{file:f};
   await p.render({canvas:c,viewport:v,background:'rgba(0,0,0,0)',intent:'print'}).promise;const b=await new Promise(r=>c.toBlob(r));c.width=0;if(!b)throw Error('Trang PDF quá lớn.');return{file:b,dpi}}finally{task.destroy()}}
 const OK=/\.(png|jpe?g|webp|bmp|tiff?|ai|pdf)$/i;
 async function addFiles(list){list=list.filter(f=>OK.test(f.f.name));if(!list.length){$('up').textContent='Không có file phù hợp (PNG, JPG, TIF, AI, PDF).';return}
- const errs=[],B=U.mode=='bulk',tgt=U.orders[U.act];let n=0;const made={};
- if(B&&list[0].dir){const m=list[0].dir.match(/_SL(\d+)/i);if(m){U.count=+m[1];U.by='sets'}}
+ const errs=[],tgt=U.orders[U.act];let n=0;const made={};
  for(const {f,dir} of list){$('up').textContent=`Đang đọc ${++n}/${list.length}: ${f.name}`;
-  try{const it=await run('addItem',{...await toImage(f),name:f.name,keepBg:$('keep').checked});if(B)U.bulk.push(it);else if(dir){if(!made[dir]){made[dir]={code:dir,items:[]};U.orders=U.orders.filter(o=>o.items.length||o.code);U.orders.push(made[dir]);U.act=U.orders.length-1}made[dir].items.push(it)}else{if(!U.orders.includes(tgt))U.orders.push(tgt);tgt.items.push(it)}render()}catch(e){errs.push(f.name+': '+e.message)}}
+  try{const it=await run('addItem',{...await toImage(f),name:f.name,keepBg:$('keep').checked});if(dir){if(!made[dir]){made[dir]={...blankO(),code:dir.replace(/_SL\d+/i,'').trim().slice(0,40),count:Math.max(1,+(dir.match(/_SL(\d+)/i)?.[1]||1))};U.orders=U.orders.filter(o=>o.items.length||o.code);U.orders.push(made[dir]);U.act=U.orders.length-1}made[dir].items.push(it)}else{if(!U.orders.includes(tgt))U.orders.push(tgt);tgt.items.push(it)}render()}catch(e){errs.push(f.name+': '+e.message)}}
  $('up').textContent=errs.length?errs.join(' · '):`Đã thêm ${list.length} hình.`;$('up').style.color=errs.length?'var(--bad)':'';stale()}
 $('pf').onclick=()=>$('ff').click();$('pd').onclick=()=>$('fd').click();
 $('ff').onchange=e=>{addFiles([...e.target.files].map(f=>({f,dir:''})));e.target.value=''};
 $('fd').onchange=e=>{addFiles([...e.target.files].map(f=>({f,dir:f.webkitRelativePath.split('/').at(-2)||''})));e.target.value=''};
 const walk=async(en,dir)=>{if(en.isFile)return[{f:await new Promise((r,j)=>en.file(r,j)),dir}];const rd=en.createReader(),out=[];for(;;){const b=await new Promise((r,j)=>rd.readEntries(r,j));if(!b.length)break;for(const q of b)out.push(...await walk(q,en.name))}return out};
 addEventListener('dragover',e=>{e.preventDefault();$('drop').classList.add('over')});addEventListener('dragleave',e=>{if(!e.relatedTarget)$('drop').classList.remove('over')});
-addEventListener('drop',async e=>{e.preventDefault();$('drop').classList.remove('over');const en=[...e.dataTransfer.items].map(i=>i.webkitGetAsEntry?.()).filter(Boolean),out=[];for(const q of en)out.push(...await walk(q,''));addFiles(out)});
+addEventListener('drop',async e=>{e.preventDefault();$('drop').classList.remove('over');const on=e.target.closest?.('.ord');if(on){U.act=[...document.querySelectorAll('.ord')].indexOf(on);pick(U.act,on)}const en=[...e.dataTransfer.items].map(i=>i.webkitGetAsEntry?.()).filter(Boolean),out=[];for(const q of en)out.push(...await walk(q,''));addFiles(out)});
 
 $('go').onclick=async()=>{if(busy)return;const cl=a=>a.map(i=>({id:i.id,name:i.name,px:i.px,qty:i.qty,w_mm:i.w_mm,holes:i.holes||[],hd:i.hd||0,hr:i.hr||0,hk:hk(i)}));setBusy(true);
- try{L=await job('build',{mat:M[U.mat],s:S,req:{mode:U.mode,material:U.mat,w:+$('w').value,h:+$('h').value,items:cl(U.bulk),by:U.by,count:U.count,orders:U.orders.map(o=>({code:o.code,items:cl(o.items)}))}});
+ try{L=await job('build',{mat:M[U.mat],s:S,req:{material:U.mat,w:+$('w').value,h:+$('h').value,split:U.split&&U.orders.length>1,orders:U.orders.map(o=>({code:o.code,by:o.by,count:o.count,items:cl(o.items)}))}});
   cur=0;sel=-1;undo=[];$('name').value=L.name;$('vm').checked=false;render();fit();info();setBusy(false);say([...L.notes,L.sets?`Tổng ${L.sets} bộ.`:'',`Xếp xong trong ${fmt(L.seconds)} giây.`].filter(Boolean).join(' '))}
  catch(e){setBusy(false);$('ex').disabled=true;say(e.message,1)}};
 /* ---- nơi lưu ---- */
@@ -163,8 +164,8 @@ const LIM={gap_mm:[0,50],print_gap_mm:[0,50],margin_mm:[0,50],smooth_mm:[0,5],jo
 $('sok').onclick=()=>{const n={offsets:{}};for(const k in M)n.offsets[k]=cap($('o_'+k).value,-10,10,S.offsets[k]);for(const k in NUM)n[k]=cap($('s_'+k).value,...LIM[k],S[k]);for(const k of FL)n[k]=$('s_'+k).checked;const old=JSON.stringify({...S,download:0,tif_lzw:0});S={...S,...n};try{localStorage.xepfile_set=JSON.stringify(S)}catch{}$('dset').close();mats();if(JSON.stringify({...S,download:0,tif_lzw:0})!=old)stale()};
 $('bhis').onclick=()=>{let h=[];try{h=JSON.parse(localStorage.xepfile_his||'[]')}catch{}$('his').replaceChildren(...(h.length?h.map(x=>el('div',{className:'hi'},el('span',{className:'mut'},new Date(x.t).toLocaleDateString('vi-VN')),el('span',{},el('b',{},x.name),el('br'),el('span',{className:'mut'},x.dir)),el('span',{className:'mut'},x.tif+' file in'))):[el('p',{className:'mut'},'Chưa xuất file nào.')]));$('dhis').showModal()};
 addEventListener('beforeunload',e=>{if(busy)e.preventDefault()});
-(async()=>{if(!M[U.mat])U.mat='ply_trang';mats();render();draw();
+(async()=>{if(!M[U.mat])U.mat='ply_trang';mats();render();draw();if(moved)say(moved);
  if(!window.OffscreenCanvas||!window.indexedDB)return say('Trình duyệt này không hỗ trợ. Hãy dùng Chrome hoặc Edge bản mới.',1);
  const free=!navigator.locks||await new Promise(r=>navigator.locks.request('xepfile',{ifAvailable:true},l=>{r(!!l);return l?new Promise(()=>{}):null}));
  if(!free)return say('Trang đang mở ở một tab khác. Hãy chỉ dùng một tab để danh sách hình không bị ghi đè.',1);
- try{const all=[...U.bulk,...U.orders.flatMap(o=>o.items)],n=all.length,have=new Set(await run('prune',{keep:all.map(i=>i.id)})),ok=i=>have.has(i.id);U.bulk=U.bulk.filter(ok);for(const o of U.orders)o.items=o.items.filter(ok);if(have.size<new Set(all.map(i=>i.id)).size)say('Một số hình cũ không còn trong trình duyệt, hãy thêm lại.',1);render();DIR=await idb('readonly',s=>s.get('dir'))||null;navigator.storage?.persist?.()}catch(e){say(e.message||'Trình duyệt chặn lưu trữ.',1)}})();
+ try{const all=shown(),n=all.length,have=new Set(await run('prune',{keep:all.map(i=>i.id)})),ok=i=>have.has(i.id);for(const o of U.orders)o.items=o.items.filter(ok);if(have.size<new Set(all.map(i=>i.id)).size)say('Một số hình cũ không còn trong trình duyệt, hãy thêm lại.',1);render();DIR=await idb('readonly',s=>s.get('dir'))||null;navigator.storage?.persist?.()}catch(e){say(e.message||'Trình duyệt chặn lưu trữ.',1)}})();
