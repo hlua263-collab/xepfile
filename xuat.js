@@ -136,11 +136,12 @@ async function buildTif(sink, lay, sh, mat, tag, useLzw, getArt, tick) {
       if (q.y >= y0 + h || q.y + q.h <= y0) continue; const m = [[1, 0, 0, 1, 0, 0], [0, 1, -1, 0, q.w, 0], [-1, 0, 0, -1, q.w, q.h], [0, -1, 1, 0, 0, q.h]][q.k];
       cx.setTransform(1, 0, 0, 1, q.x, q.y - y0); if (q.k < 0) { cx.drawImage(q.b, 0, 0); continue; } if (fl) cx.transform(-1, 0, 0, 1, q.w, 0); cx.transform(...m); cx.drawImage(q.b, 0, 0);
     }
-    cx.setTransform(1, 0, 0, 1, 0, -y0); cx.fillStyle = '#f00';
-    for (const l of sh.lines) for (let i = 1; i < l.length; i++) { const a = Math.round(FX(l[i - 1][0]) * PX), b = Math.round(FX(l[i][0]) * PX), c = Math.round(l[i - 1][1] * PX), d = Math.round(l[i][1] * PX); cx.fillRect(Math.min(a, b) - 2, Math.min(c, d) - 2, Math.abs(a - b) + 4, Math.abs(c - d) + 4); }
+    cx.setTransform(1, 0, 0, 1, 0, -y0); 
+    cx.strokeStyle = '#f00'; cx.lineWidth = 5; cx.lineJoin = 'round'; for (const l of sh.lines) { cx.beginPath(); l.forEach(([x, y], i) => cx[i ? 'lineTo' : 'moveTo'](FX(x) * PX, y * PX)); cx.stroke(); }
     cx.fillStyle = '#000'; for (const x of [0, W - mk]) for (const y of [0, H - mk]) cx.fillRect(x, y, mk, mk);
-    cx.font = F + 'px Arial, sans-serif'; cx.textBaseline = 'top'; cx.fillText(tag, Math.round((MARK + 3) * PX), Math.round(1.6 * PX));
-    for (const t of sh.labels) cx.fillText(t.text, Math.round((fl ? lay.w - t.x - t.w : t.x) * PX), Math.round((t.y + .6) * PX));
+    cx.font = F + 'px Arial, sans-serif'; cx.textBaseline = 'alphabetic'; cx.fillText(tag, Math.round((MARK + 3) * PX), Math.round((1 + .905 * TEXT) * PX));
+    for (const t of sh.labels) { const x = fl ? lay.w - t.x - t.w : t.x, z = t.size * .905;     // chân chữ Arial
+      cx.font = Math.round(t.size * PX) + 'px Arial, sans-serif'; if (t.rot) cx.setTransform(0, -1, 1, 0, Math.round((x + z) * PX), Math.round((t.y + t.h) * PX) - y0); else cx.setTransform(1, 0, 0, 1, Math.round(x * PX), Math.round((t.y + z) * PX) - y0); cx.fillText(t.text, 0, 0); }
     const o = new Uint8Array(W * h * ch); const D = cx.getImageData(0, 0, W, h).data; toCMYK(D, o, ch); if (ly) ly.add(D, o, ch, h);
     if (useLzw) for (let y = 0; y < h; y += 64) { const z = lzw(o.subarray(y * W * ch, Math.min(h, y + 64) * W * ch)); offs.push(at); cnts.push(z.length); await sink.write(z); at += z.length; }
     else { await sink.write(o); at += o.length; } tick(.15 + .85 * (y0 + h) / H);
@@ -189,8 +190,7 @@ function buildDxf(lay, mat, tags) {
     poly(rect(0, 0, W, sh.h), 'KHUNG_TAM', 1);
     for (const x of [0, W - MARK]) for (const y of [0, sh.h - MARK]) { const r = rect(x, y, MARK, MARK); poly(r, 'DAU_GOC', 1); ent('HATCH', 'DAU_GOC', ['62', '7'], 'AcDbHatch'); o.push('10', '0', '20', '0', '30', '0', '210', '0', '220', '0', '230', '1', '2', 'SOLID', '70', '1', '71', '0', '91', '1', '92', '3', '72', '0', '73', '1', '93', '4'); for (const [a, b] of r) o.push('10', f(X + a), '20', f(-b)); o.push('97', '0', '75', '0', '76', '1', '98', '0'); }
     for (const p of sh.items) { const it = lay.items[p.key]; if (!bz.has(p.key)) bz.set(p.key, it.cuts.map(curveOf)); for (const B of bz.get(p.key)) spline(B, p, it); }
-    for (const l of sh.lines) poly(l.map(([x, y]) => [FX(x), y]), 'PHAN_TACH', 0);
-    for (const [t, x, y] of [[tags[i], MARK + 3, 1], ...sh.labels.map(q => [q.text, mat.mirror ? W - q.x - q.w : q.x, q.y])]) { ent('TEXT', 'CHU', [], 'AcDbText'); o.push('10', f(X + x), '20', f(-(y + TEXT * .9)), '30', '0', '40', f(TEXT * .72), '1', esc(t), '100', 'AcDbText'); }
+    ent('TEXT', 'CHU', [], 'AcDbText'); o.push('10', f(X + MARK + 3), '20', f(-(1 + TEXT * .9)), '30', '0', '40', f(TEXT * .72), '1', esc(tags[i]), '100', 'AcDbText');     // vạch chia đơn và mã đơn chỉ nằm trong file in
     X += W + 100;
   });
   return DXF.replace('@@ENT@@', () => o.join('\n'));

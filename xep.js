@@ -132,7 +132,7 @@ function pack(orders, w, h, m, blocks, pol, rotate, one, band = 5, maxSheets = 9
         if (!p) { ok = false; left = todo; } else { s.put(t, p[0], p[1]); s.free.delete(t); tag = { text, x: m + p[0] * RES + 1, y: m + p[1] * RES + 1, w: lw, h: lh, order: oi }; }
       }
       if (ok) { const dead = new Set(); for (const u of todo) if (dead.has(u.key) || !placeOne(s, u, pol, oi, !rotate)) { if (one) return [sheets, 1]; dead.add(u.key); left.push(u); } }
-      if (s.items.length > n0) { s.drawPending(); if (tag) s.labels.push(tag); if (group) s.closeOrder(band); }
+      if (s.items.length > n0) { s.drawPending(); if (tag) s.labels.push(tag); if (group && band) s.closeOrder(band); }
       else if (!had) { lost += left.length; sheets[sheets.length - 1] = new Sheet(w, h, m, blocks); break; }
       todo = left;
       if (todo.length) { if (one || sheets.length >= maxSheets) return [sheets, lost + todo.length]; sheets.push(new Sheet(w, h, m, blocks)); }
@@ -175,10 +175,10 @@ function layKinds(us, own, w, h, m, blocks) {
   }
   const dead = new Set(); for (const u of sorted(rest, SORTS[0])) if (dead.has(u.key) || !placeOne(s, u, ['bottom', ALL], 0, false, false)) { dead.add(u.key); lost += Math.max(u.area, .01); } return [lost, s];
 }
-function bestPack(orders, w, h, m, blocks, rotate, ms = 9000, tick = () => { }) {
+function bestPack(orders, w, h, m, blocks, rotate, ms = 9000, tick = () => { }, band = 5) {
   const t0 = Date.now(), less = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]; let best = null, last = 0;
   const U = orders.flatMap(o => o.units), own = ownAngles(U, w, h, m, rotate, Math.min(3000, 60 * U.length)); if (own.size) orders = orders.map(o => ({ ...o, units: withOwn(o.units, own) }));
-  const run = (os, p) => { const t = Date.now(), [s, lost] = pack(os, w, h, m, blocks, p, rotate); last = Date.now() - t; return { sc: [lost, s.length, s.length ? s[s.length - 1].bottom() : 0], s, lost, os, p }; };
+  const run = (os, p) => { const t = Date.now(), [s, lost] = pack(os, w, h, m, blocks, p, rotate, false, band); last = Date.now() - t; return { sc: [lost, s.length, s.length ? s[s.length - 1].bottom() : 0], s, lost, os, p }; };
   for (const [f, p] of plans(rotate, orders.flatMap(o => o.units))) { const r = run(orders.map(o => ({ ...o, units: sorted(o.units, f) })), p); if (!best || less(r.sc, best.sc) < 0) best = r; if (Date.now() - t0 > ms) break; }
   if (own.size) for (const f of SORTS) for (const how of ['bottom', 'top']) { if (Date.now() - t0 > ms) break; const r = run(orders.map(o => ({ ...o, units: withOwn(sorted(o.units, f), own, true) })), [how, ALL]); if (less(r.sc, best.sc) < 0) best = r; }
   const rnd = rng(11), many = orders.map(o => manyOf(o.units) > 1), can = orders.map((o, i) => i).filter(i => orders[i].units.length > 1 && (rotate || many[i])), t1 = Date.now(), lim = Math.min(TIGHT_MS, 100 * orders.reduce((a, o) => a + o.units.length, 0)); let cur = best;
@@ -335,10 +335,11 @@ function pairDist(A, B, far) {           // khoảng cách 2 bộ vòng, bỏ qu
 }
 const MARK = 10, TEXT = 7;
 function finish(lay) {
+  const total = lay.orders.map(() => 0); for (const sh of lay.sheets) for (const p of sh.items) total[p.order] += sh.copies;
   for (const sh of lay.sheets) {
     const G = sh.items.map(p => { const it = lay.items[p.key], c = it.cuts.map(r => placeRing(r, p, it)), q = it.print.map(r => placeRing(r, p, it)), a = bbox(c), b = bbox(q); return { c, q, a, b, u: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] }; });
     const rect = (x, y, s) => [[[x, y], [x + s, y], [x + s, y + s], [x, y + s]]], hits = (g, x, y, s) => { const u = g.u; if (u[2] < x || u[0] > x + s || u[3] < y || u[1] > y + s) return false; const r = rect(x, y, s); return [g.c, g.q].some(R => pairDist(R, r, .01) <= 0 || inside(x + s / 2, y + s / 2, R) || R.some(v => inside(v[0][0], v[0][1], r))); };
-    let low = 0; for (const g of G) low = Math.max(low, g.u[3]); for (const t of sh.labels) low = Math.max(low, t.y + t.h);
+    let low = 0; for (const g of G) low = Math.max(low, g.u[3]); for (const t of sh.hold) low = Math.max(low, t.y + t.h);
     let H = lay.h; const M = MARK + 1, cx = [0, lay.w - M];
     if (lay.set.trim) { H = Math.min(H, Math.max(50, Math.ceil((low + lay.set.margin_mm - .01) / 10) * 10)); while (H < lay.h && G.some(g => cx.some(x => hits(g, x, H - M, M)))) H = Math.min(lay.h, H + 5); }
     sh.h = H; const bad = new Set(); let gap = null;
@@ -350,7 +351,7 @@ function finish(lay) {
       const over = d < .05 || pairDist(A.q, B.q, .01) <= 0 || inside(A.c[0][0][0], A.c[0][0][1], B.c) || inside(B.c[0][0][0], B.c[0][0][1], A.c); if (over) { bad.add(ix[a]); bad.add(ix[b]); }
     }
     sh.bad = [...bad].sort((a, b) => a - b); sh.gap = gap === null ? null : +gap.toFixed(2);
-    sh.cover = +(100 * sh.items.reduce((s, p) => s + lay.items[p.key].area, 0) / (lay.w * H)).toFixed(1);
+    sh.cover = +(100 * sh.items.reduce((s, p) => s + lay.items[p.key].area, 0) / (lay.w * H)).toFixed(1); markSheet(lay, sh, G, total);
   }
   return lay;
 }
