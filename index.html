@@ -60,7 +60,7 @@ dialog{border:0;border-radius:12px;padding:18px 20px;width:min(720px,92vw);max-h
   <div class="drop" id="drop"><button id="pf">Chọn file</button><button id="pd">Chọn thư mục</button><div>hoặc kéo thả vào đây. Mỗi thư mục thành 1 đơn, file lẻ vào đơn đang chọn.<br>Tên file có _SL2 là 2 hình mỗi bộ, _KTDOC12cm là cao 12 cm.</div></div>
   <input type="file" id="ff" multiple hidden accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.ai,.pdf"><input type="file" id="fd" webkitdirectory hidden>
   <label class="c mut"><input type="checkbox" id="keep">Giữ nguyên nền ảnh, cắt theo khung chữ nhật</label><div id="up" class="mut" role="status"></div><div class="mut" style="font-size:12.5px">Hình được xử lý ngay trên máy này, không tải lên mạng.</div>
-  <div id="allh" style="margin-top:10px" hidden><label class="f" for="ah">Chiều cao chung cho tất cả hình (mm)</label><div class="row"><input type="number" id="ah" min="3" max="3000" step="any" placeholder="Ví dụ 120"><button id="ahb" style="white-space:nowrap">Áp dụng</button></div></div></section>
+  <div id="allh" style="margin-top:10px" hidden><div class="mut" style="font-size:12.5px">Kích thước chung cho tất cả hình</div><div class="row" style="align-items:end"><label class="f">Cao (mm)<input type="number" id="ah" min="3" max="3000" step="any" placeholder="Ví dụ 120"></label><label class="f">Rộng (mm)<input type="number" id="aw" min="3" max="3000" step="any" placeholder="Trống: theo tỉ lệ"></label><button id="ahb" style="white-space:nowrap">Áp dụng</button></div></div></section>
  <section id="list" style="display:grid;gap:8px"></section>
  <label class="c" id="spl" hidden><input type="checkbox" id="split">Không xếp chung các đơn, mỗi đơn tấm riêng</label>
  <button class="p" id="go" style="padding:11px;font-size:15px">Xếp file</button>
@@ -86,4 +86,4 @@ dialog{border:0;border-radius:12px;padding:18px 20px;width:min(720px,92vw);max-h
  <div id="h_msg" class="err" role="status" style="margin-top:8px"></div>
  <div class="row" style="margin-top:14px;justify-content:flex-end"><button id="h_clr" style="margin-right:auto">Xoá hết lỗ</button><button data-close>Huỷ</button><button class="p" id="h_ok">Lưu</button></div></dialog>
 <dialog id="dhis"><div class="row"><h2 style="font-size:17px;flex:1">Đã xuất</h2><button data-close>Đóng</button></div><div id="his"></div></dialog>
-<script src="app.js?v=16"></script></body></html>
+<script src="app.js?v=17"></script></body></html>

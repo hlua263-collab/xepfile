@@ -86,13 +86,13 @@ async function printArt(id, w, h) {
 const GEO = new Map(); let L = null;
 const mcx = new OffscreenCanvas(8, 8).getContext('2d'); const textW = (t) => { mcx.font = '200px Arial, sans-serif'; return mcx.measureText(t).width / 200 * TEXT; };
 async function shapeOf(q, s, off, items, cache) {
-  const w = +(+q.w_mm).toFixed(2), h = +(w * q.px[1] / q.px[0]).toFixed(2), key = `${q.id}|${w}|${q.hk || 0}`, hd = Math.max(1, Math.min(50, +q.hd || 3)), ring = Math.max(0, Math.min(20, +q.hr || 0)), holes = (q.holes || []).slice(0, 50).map(([x, y]) => [+(x * w).toFixed(3), +(y * h).toFixed(3)]); if (!(w >= 3 && w <= 3000)) throw Error(`Kích thước của ${q.name} không hợp lệ.`); if (cache[key]) return cache[key];
+  const w = +(+q.w_mm).toFixed(2), h = +(+q.h_mm || w * q.px[1] / q.px[0]).toFixed(2), key = `${q.id}|${w}|${q.hk || 0}`, hd = Math.max(1, Math.min(50, +q.hd || 3)), ring = Math.max(0, Math.min(20, +q.hr || 0)), holes = (q.holes || []).slice(0, 50).map(([x, y]) => [+(x * w).toFixed(3), +(y * h).toFixed(3)]); if (!(w >= 3 && w <= 3000 && h >= 3 && h <= 3000)) throw Error(`Kích thước của ${q.name} không hợp lệ.`); if (cache[key]) return cache[key];
   const o = { offset: off, smooth: s.smooth_mm, join: s.join_mm, minHole: s.min_hole_mm, holes, hd, ring, name: holes.length ? q.name : '', pad: holes.reduce((m, [x, y]) => Math.max(m, hd / 2 + ring + Math.max(-x, -y, x - w, y - h)), 0), gap: s.gap_mm, pgap: s.print_gap_mm }, gk = key + JSON.stringify(o); let G = GEO.get(gk);
   if (!G) {
     const g = gridFor(w, h, o), c = new OffscreenCanvas(g.W, g.H), x = c.getContext('2d', { willReadFrequently: true }), tw = Math.max(1, Math.round(w / g.r)), th = Math.max(1, Math.round(h / g.r)), b = await bitmap(q.id, tw, th); x.imageSmoothingQuality = 'high'; x.drawImage(b, g.P, g.P, w / g.r, h / g.r); b.close();
     const D = x.getImageData(0, 0, g.W, g.H).data, a = new Uint8Array(g.W * g.H); for (let k = 0; k < a.length; k++) a[k] = D[k * 4 + 3]; G = makeGeometry(a, w, h, g, o); if (GEO.size > 200) GEO.clear(); GEO.set(gk, G);
   }
-  const dpi = q.px[0] / w * 25.4, warn = [...G.warn]; if (G.parts > 1) warn.push(`Hình có ${G.parts} mảnh rời, mỗi mảnh cắt riêng. Muốn dính liền thì tăng "Nối mảnh rời" trong Thông số.`); if (dpi < 150) warn.push(`Ảnh chỉ đạt ${dpi.toFixed(0)} DPI ở cỡ này, in ra có thể mờ.`);
+  const dpi = Math.min(q.px[0] / w, q.px[1] / h) * 25.4, warn = [...G.warn]; if (G.parts > 1) warn.push(`Hình có ${G.parts} mảnh rời, mỗi mảnh cắt riêng. Muốn dính liền thì tăng "Nối mảnh rời" trong Thông số.`); if (dpi < 150) warn.push(`Ảnh chỉ đạt ${dpi.toFixed(0)} DPI ở cỡ này, in ra có thể mờ.`);
   items[key] = { id: q.id, name: q.name, w, h, holes, hd, ring, cuts: G.cuts, print: G.print, area: G.area, warn }; return cache[key] = { key, w, h, area: G.area, outer: G.outer, T: new Map() };
 }
 const NEAT = 35;     // kiểu không thẳng hàng phải ngắn hơn chừng này mm mới lấy
