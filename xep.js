@@ -1,5 +1,6 @@
 /* Xếp hình theo đường viền thật: lấp ngang trước, từ trên xuống. Mỗi hình là các đoạn ô trên từng hàng lưới. */
 'use strict';
+let WIDE = 0;     // số ô chừa thêm giữa hình của 2 đơn khác nhau, build đặt
 const rectStamp = (w, h) => { const q = [0, w]; return { w, h, rows: Array(h).fill(q), ox: 0, oy: 0 }; };
 let NFP = new Map();
 /* vị trí tương đối làm t chạm st: theo hàng, các đoạn [từ, đến) lệch gốc (tw-1, th-1) */
@@ -14,6 +15,16 @@ function nfpOf(st, t) {
   r = [];
   for (let y = 0; y < H; y++) { const q = []; for (let x = 0, s = 0; x < W; x++) { const v = s; s += D[y * W + x]; if (!v && s) q.push(x); else if (v && !s) q.push(x); } r.push(q); }
   return r;
+}
+/* lưới hình nở thêm WIDE ô về mọi phía, gốc lùi lại đúng WIDE ô */
+const FAT = new Map();
+function fatStamp(t) {
+  let r = FAT.get(t); if (r) return r; const R = WIDE, rows = [];
+  for (let y = 0; y < t.h + 2 * R; y++) {
+    const A = []; for (let d = -R; d <= R; d++) { const q = t.rows[y - R + d]; if (!q) continue; const e = Math.floor(Math.sqrt(R * R - d * d)); for (let i = 0; i < q.length; i += 2) A.push([q[i] + R - e, q[i + 1] + R + e]); }
+    A.sort((a, b) => a[0] - b[0]); const o = []; for (const [a, b] of A) if (o.length && a <= o[o.length - 1]) o[o.length - 1] = Math.max(o[o.length - 1], b); else o.push(a, b); rows.push(o);
+  }
+  r = { w: t.w + 2 * R, h: t.h + 2 * R, rows, ox: 0, oy: 0 }; FAT.set(t, r); return r;
 }
 class Free {                             // bản đồ bit các chỗ còn đặt được
   constructor(W, H, t) { this.t = t; this.c = W - t.w + 1; this.r = H - t.h + 1; this.y = 0; this.ok = this.c > 0 && this.r > 0; if (!this.ok) return; this.n = (this.c + 31) >> 5; this.b = new Uint32Array(this.n * this.r).fill(0xffffffff); const e = this.c & 31; if (e) for (let y = 0; y < this.r; y++) this.b[(y + 1) * this.n - 1] = (1 << e) - 1; }
@@ -34,13 +45,16 @@ class Free {                             // bản đồ bit các chỗ còn đ�
 }
 class Sheet {
   constructor(w, h, m, blocks) {
-    this.w = w; this.h = h; this.m = m; this.W = Math.floor((w - 2 * m) / RES); this.H = Math.floor((h - 2 * m) / RES); this.solid = []; this.free = new Map();
-    for (const [x, y, bw, bh] of blocks) { const a = Math.max(0, Math.floor((x - m) / RES)), b = Math.max(0, Math.floor((y - m) / RES)), c = Math.min(this.W, Math.ceil((x + bw - m) / RES)), d = Math.min(this.H, Math.ceil((y + bh - m) / RES)); if (c > a && d > b) this.solid.push([rectStamp(c - a, d - b), a, b]); }
+    this.w = w; this.h = h; this.m = m; this.W = Math.floor((w - 2 * m) / RES); this.H = Math.floor((h - 2 * m) / RES); this.solid = []; this.owner = []; this.maps = new Map(); this.use(0);     // owner: số đơn của từng hình, null là ô chừa sẵn; maps: chỗ trống theo từng đơn
+    for (const [x, y, bw, bh] of blocks) { const a = Math.max(0, Math.floor((x - m) / RES)), b = Math.max(0, Math.floor((y - m) / RES)), c = Math.min(this.W, Math.ceil((x + bw - m) / RES)), d = Math.min(this.H, Math.ceil((y + bh - m) / RES)); if (c > a && d > b) { this.solid.push([rectStamp(c - a, d - b), a, b]); this.owner.push(null); } }
     this.items = []; this.labels = []; this.lines = []; this.boxes = []; this.edge = new Int32Array(this.W); this.pending = null;
   }
-  map(t) { let f = this.free.get(t); if (!f) { f = new Free(this.W, this.H, t); for (const s of this.solid) f.block(...s); this.free.set(t, f); } return f; }
+  use(o) { this.cur = o; this.free = this.maps.get(o); if (!this.free) this.maps.set(o, this.free = new Map()); }
+  /* hình của đơn khác thì chừa rộng thêm WIDE ô */
+  piece(f, [t, x, y], own, who) { if (WIDE && own !== null && own !== who) f.block(fatStamp(t), x - WIDE, y - WIDE); else f.block(t, x, y); }
+  map(t) { let f = this.free.get(t); if (!f) { f = new Free(this.W, this.H, t); this.solid.forEach((s, i) => this.piece(f, s, this.owner[i], this.cur)); this.free.set(t, f); } return f; }
   find(t) { return this.map(t).find(); }
-  put(t, x, y) { const s = [t, x, y]; this.solid.push(s); this.boxes.push([x, y, x + t.w, y + t.h]); for (const f of this.free.values()) f.block(...s); }
+  put(t, x, y, order = null) { const s = [t, x, y]; this.solid.push(s); this.owner.push(order); this.boxes.push([x, y, x + t.w, y + t.h]); for (const [o, m] of this.maps) for (const f of m.values()) this.piece(f, s, order, o); }
   closeOrder(band) {                     // ranh giới dưới đơn vừa xếp: thẳng hoặc bậc thang
     if (!this.boxes.length) return; const W = this.W, bot = Math.max(...this.boxes.map(q => q[3])), B = Math.max(1, Math.round(band / RES)), em = this.edge.reduce((a, b) => Math.max(a, b), 0); let best = 0, cut = null;
     for (const y1 of new Set([...this.boxes.map(q => q[3]).filter(v => v < bot), em])) {
@@ -51,8 +65,8 @@ class Sheet {
     const c = (v) => +(this.m + (v + (B >> 1)) * RES).toFixed(2), Yb = c(bot);
     if (cut) this.pending = [[0, Yb], [c(cut[0]), Yb], [c(cut[0]), c(cut[1])], [this.w, c(cut[1])]]; else this.pending = [[0, Yb], [this.w, Yb]];
     for (let i = 0; i < W; i++) this.edge[i] = Math.max(this.edge[i], cut && i >= cut[0] + B ? cut[1] + B : bot + B);
-    this.free.clear();
-    for (let a = 0; a < W;) { let b = a; while (b < W && this.edge[b] === this.edge[a]) b++; this.solid.push([rectStamp(b - a, Math.min(this.H, this.edge[a])), a, 0]); a = b; }
+    this.maps.clear(); this.use(this.cur);
+    for (let a = 0; a < W;) { let b = a; while (b < W && this.edge[b] === this.edge[a]) b++; this.solid.push([rectStamp(b - a, Math.min(this.H, this.edge[a])), a, 0]); this.owner.push(null); a = b; }
   }
   drawPending() { if (this.pending) { this.lines.push(this.pending); this.pending = null; } }
   bottom() { return this.m + this.boxes.reduce((a, q) => Math.max(a, q[3]), 0) * RES; }
@@ -67,7 +81,7 @@ function flipStamp(t) {
 }
 const grid = (u, a, flip) => flip ? flipStamp(stampOf(u, a)) : stampOf(u, a);
 function putAt(s, u, a, x, y, order, flip) {
-  const o = stampOf(u, a), [cx, cy] = flip ? [y, x] : [x, y]; s.put(grid(u, a, flip), x, y);
+  const o = stampOf(u, a), [cx, cy] = flip ? [y, x] : [x, y]; s.put(grid(u, a, flip), x, y, order);
   s.items.push({ key: u.key, k: (((a % 360) + 360) % 360) / 90, x: +(s.m + cx * RES - o.ox).toFixed(3), y: +(s.m + cy * RES - o.oy).toFixed(3), order });
 }
 /* thử các hướng ưu tiên trước, hết chỗ mới thử các hướng còn lại */
@@ -126,7 +140,7 @@ function pack(orders, w, h, m, blocks, pol, rotate, one, band = 5, maxSheets = 9
   for (let oi = 0; oi < orders.length; oi++) {
     let todo = orders[oi].units;
     while (todo.length) {
-      const s = sheets[sheets.length - 1], n0 = s.items.length, had = s.items.length > 0; let left = [], tag = null, ok = true;
+      const s = sheets[sheets.length - 1]; s.use(oi); const n0 = s.items.length, had = s.items.length > 0; let left = [], tag = null, ok = true;
       if (orders[oi].label) {
         const [text, lw, lh] = orders[oi].label, t = rectStamp(Math.ceil((lw + 2) / RES), Math.ceil((lh + 2) / RES)), p = s.find(t);
         if (!p) { ok = false; left = todo; } else { s.put(t, p[0], p[1]); s.free.delete(t); tag = { text, x: m + p[0] * RES + 1, y: m + p[1] * RES + 1, w: lw, h: lh, order: oi }; }
@@ -251,24 +265,27 @@ function rowWays(u, rotate, pitch) {
   for (const a of new Set(rotate ? [a0, a0 + 90, 0, 90] : [0])) { const A = stampOf(u, a), B = stampOf(u, a + 180), one = pitch(A, A), two = rotate ? (pitch(A, B) + pitch(B, A)) / 2 : 1e9; out.push([Math.min(one, two) * A.h, a, two < one - 1 ? a + 180 : a]); }
   return out.sort((p, q) => p[0] - q[0]).map(q => q.slice(1));
 }
+/* hai đơn chung một hàng thì mỗi đơn là một đoạn, đẩy lên riêng, cách nhau WIDE ô */
 function fillRows(runs, ways, w, h, m, blocks, most, pitch) {
   const out = [], todo = runs.flatMap((q, k) => Array(q.n).fill(k)); let top = 0, s = null, i = 0;
   while (i < todo.length) {
     if (!s) { if (out.length >= most) return null; s = new Sheet(w, h, m, blocks); top = 0; out.push(s); }
-    let best = null;
+    let best = null; const have = new Set(s.owner); have.delete(null);
     for (const odd of [0, 1]) {            // hàng bắt đầu bằng hình xuôi hay hình ngược
-      const row = []; let j = i, last = -1, c = odd;
+      const row = [], level = new Map(), up = new Map(); let j = i, last = -1, c = odd;
       for (; j < todo.length; j++, c++) {
-        const k = todo[j]; if (k !== last && last >= 0) c = 0; const u = runs[k].u, a = ways[k][c % 2], t = stampOf(u, a), f = s.map(t); let x = 0; for (const r of row.slice(-3)) x = Math.max(x, r.x + pitch(r.t, t));
-        if (!f.ok || top >= f.r) break; while (x < f.c && !f.at(x, top)) x++; if (x >= f.c) break; row.push({ u, a, t, x, f, o: runs[k].order }); last = k;
+        const k = todo[j], o = runs[k].order; if (k !== last && last >= 0) c = 0; const u = runs[k].u, a = ways[k][c % 2], t = stampOf(u, a); s.use(o); const f = s.map(t); if (!f.ok) break;
+        if (!level.has(o)) level.set(o, [...have].some(q => q !== o) ? Math.min(top + WIDE, f.r - 1) : top);     // phía trên có hình của đơn khác thì hạ xuống trước rồi mới đẩy lên
+        const y = level.get(o); let x = 0; for (const r of row.slice(-3)) x = Math.max(x, r.x + (r.o === o ? pitch(r.t, t) : r.t.w + WIDE));
+        if (y >= f.r) break; while (x < f.c && !f.at(x, y)) x++; if (x >= f.c) break; row.push({ u, a, t, x, f, o }); last = k;
       }
-      if (!row.length) break; let up = top;
-      for (const r of row) { let n = 0; while (n < up && r.f.at(r.x, top - n - 1)) n++; up = n; }     // đẩy cả hàng lên tới khi có hình chạm hàng trên
-      const low = top - up + Math.max(...row.map(r => r.t.h)); if (!best || row.length > best.row.length || (row.length === best.row.length && low < best.low)) best = { row, up, j, low };
+      if (!row.length) break;
+      for (const r of row) { let y = level.get(r.o); while (y > 0 && r.f.at(r.x, y - 1)) y--; up.set(r.o, Math.max(up.get(r.o) || 0, y)); }     // đẩy cả đoạn lên tới khi có hình chạm hàng trên
+      const low = Math.max(...row.map(r => up.get(r.o) + r.t.h)); if (!best || row.length > best.row.length || (row.length === best.row.length && low < best.low)) best = { row, up, j, low };
       if (todo.slice(i, j).every(k => ways[k][0] === ways[k][1])) break;
     }
     if (!best) { if (!s.items.length) return null; s = null; continue; }
-    for (const r of best.row) putAt(s, r.u, r.a, r.x, top - best.up, r.o, false); i = best.j; top = Math.max(...s.boxes.map(q => q[3]));
+    for (const r of best.row) putAt(s, r.u, r.a, r.x, best.up.get(r.o), r.o, false); i = best.j; top = Math.max(...s.boxes.map(q => q[3]));
   }
   return out;
 }
