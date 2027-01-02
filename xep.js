@@ -238,9 +238,51 @@ function neatWays(C, mode, rotate, w, h, m) {
     for (const o of rotate ? [0, 1] : [0]) for (const col of i ? [0, 1] : [1, 0]) {
       const n = col ? Math.floor(H / cells[i][o][0].box.h) : Math.floor(W / cells[i][o][0].box.w), P = [1e9]; if (!i && rotate && n && N <= 60) for (let p = Math.floor((N - 1) / n) * n; p > 0; p -= n) P.push(p);
       for (const p of P) for (let fl = 0; fl < F; fl++) for (const sw of F === 16 && p < 1e9 ? [0, 1] : [0]) for (const br of i && !col && c.length > 1 ? [1, 0] : [0]) r.push({ o, col, p, fl: F === 5 ? [0, 1, 4, 5, 0][fl] : fl, br, sw });
-    } return r;
+    } return r.sort((a, b) => (a.p < 1e9) - (b.p < 1e9));     // kiểu một hướng trước, kiểu đổi hướng giữa chừng sau
+   
   });
   return [cells, opts[0], opts.slice(1).reduce((A, o) => A.flatMap(a => o.map(q => [...a, q])), [[]])];
+}
+/* ---- hàng nối hàng: lần lượt từng mẫu từ trái qua phải, hàng dưới theo đúng kiểu khít của hàng trên rồi đẩy sát lên ---- */
+const runsOf = (us, order = 0) => { const n = new Map(); for (const u of us) { const q = n.get(u.key); q ? q.n++ : n.set(u.key, { u, n: 1, order }); } return [...n.values()]; };
+/* các cách đứng trong hàng của một mẫu, ít tốn chỗ trước: [góc, góc hình kế tiếp]; hình kế tiếp quay ngược đầu nếu khít hơn */
+function rowWays(u, rotate, pitch) {
+  const a0 = rotate ? trimAngle(u).a : 0, out = [];
+  for (const a of new Set(rotate ? [a0, a0 + 90, 0, 90] : [0])) { const A = stampOf(u, a), B = stampOf(u, a + 180), one = pitch(A, A), two = rotate ? (pitch(A, B) + pitch(B, A)) / 2 : 1e9; out.push([Math.min(one, two) * A.h, a, two < one - 1 ? a + 180 : a]); }
+  return out.sort((p, q) => p[0] - q[0]).map(q => q.slice(1));
+}
+function fillRows(runs, ways, w, h, m, blocks, most, pitch) {
+  const out = [], todo = runs.flatMap((q, k) => Array(q.n).fill(k)); let top = 0, s = null, i = 0;
+  while (i < todo.length) {
+    if (!s) { if (out.length >= most) return null; s = new Sheet(w, h, m, blocks); top = 0; out.push(s); }
+    let best = null;
+    for (const odd of [0, 1]) {            // hàng bắt đầu bằng hình xuôi hay hình ngược
+      const row = []; let j = i, last = -1, c = odd;
+      for (; j < todo.length; j++, c++) {
+        const k = todo[j]; if (k !== last && last >= 0) c = 0; const u = runs[k].u, a = ways[k][c % 2], t = stampOf(u, a), f = s.map(t); let x = 0; for (const r of row.slice(-3)) x = Math.max(x, r.x + pitch(r.t, t));
+        if (!f.ok || top >= f.r) break; while (x < f.c && !f.at(x, top)) x++; if (x >= f.c) break; row.push({ u, a, t, x, f, o: runs[k].order }); last = k;
+      }
+      if (!row.length) break; let up = top;
+      for (const r of row) { let n = 0; while (n < up && r.f.at(r.x, top - n - 1)) n++; up = n; }     // đẩy cả hàng lên tới khi có hình chạm hàng trên
+      const low = top - up + Math.max(...row.map(r => r.t.h)); if (!best || row.length > best.row.length || (row.length === best.row.length && low < best.low)) best = { row, up, j, low };
+      if (todo.slice(i, j).every(k => ways[k][0] === ways[k][1])) break;
+    }
+    if (!best) { if (!s.items.length) return null; s = null; continue; }
+    for (const r of best.row) putAt(s, r.u, r.a, r.x, top - best.up, r.o, false); i = best.j; top = Math.max(...s.boxes.map(q => q[3]));
+  }
+  return out;
+}
+/* thử vài kiểu đứng của từng mẫu và 2 thứ tự mẫu -> các tấm của bản ít tấm rồi ngắn nhất, hoặc null */
+function rowSheets(runs, w, h, m, blocks, rotate, most = 60, ms = 6000) {
+  const end = Date.now() + ms, memo = new Map(), pitch = (p, q) => { let r = memo.get(p); if (!r) memo.set(p, r = new Map()); if (!r.has(q)) r.set(q, reach(p, q).side); return r.get(q); };
+  const W = new Map(runs.map(q => [q.u.key, rowWays(q.u, rotate, pitch)])), better = (p, q) => p && (!q || p.length < q.length || (p.length === q.length && p.at(-1).bottom() < q.at(-1).bottom())), first = [...new Set(runs.map(q => q.order))]; let best = null;
+  const tall = (q) => stampOf(q.u, W.get(q.u.key)[0][0]).h, big = [...runs].sort((p, q) => first.indexOf(p.order) - first.indexOf(q.order) || tall(q) - tall(p));
+  for (const rs of big.some((q, i) => q !== runs[i]) ? [runs, big] : [runs]) {
+    let pick = rs.map(q => W.get(q.u.key)[0]), cur = fillRows(rs, pick, w, h, m, blocks, most, pitch);
+    for (let k = 0; k < rs.length; k++) for (const v of W.get(rs[k].u.key).slice(1)) { if (Date.now() > end) break; const q = pick.map((p, i) => i === k ? v : p), z = fillRows(rs, q, w, h, m, blocks, most, pitch); if (better(z, cur)) { cur = z; pick = q; } }
+    if (better(cur, best)) best = cur;
+  }
+  return best;
 }
 const loose = (b, cells) => b.some((v, i) => i < 2 && !v.br && cells[i + 1][0].length > 1) ? 1.06 : 1;
 const sumArea = (us) => us.reduce((a, u) => a + u.area, 0);
@@ -334,7 +376,9 @@ function pairDist(A, B, far) {           // khoảng cách 2 bộ vòng, bỏ qu
   return m;
 }
 const MARK = 10, TEXT = 7;
-function finish(lay) {
+const tagsOf = (S) => S.map((s, i) => 'goc' + (S.length > 1 ? `   tam ${i + 1}` : '') + (s.copies > 1 ? ` (in ${s.copies} tam)` : ''));
+function finish(lay, marks = true) {
+  const tags = tagsOf(lay.sheets);
   const total = lay.orders.map(() => 0); for (const sh of lay.sheets) for (const p of sh.items) total[p.order] += sh.copies;
   for (const sh of lay.sheets) {
     const G = sh.items.map(p => { const it = lay.items[p.key], c = it.cuts.map(r => placeRing(r, p, it)), q = it.print.map(r => placeRing(r, p, it)), a = bbox(c), b = bbox(q); return { c, q, a, b, u: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] }; });
@@ -342,7 +386,7 @@ function finish(lay) {
     let low = 0; for (const g of G) low = Math.max(low, g.u[3]); for (const t of sh.hold) low = Math.max(low, t.y + t.h);
     let H = lay.h; const M = MARK + 1, cx = [0, lay.w - M];
     if (lay.set.trim) { H = Math.min(H, Math.max(50, Math.ceil((low + lay.set.margin_mm - .01) / 10) * 10)); while (H < lay.h && G.some(g => cx.some(x => hits(g, x, H - M, M)))) H = Math.min(lay.h, H + 5); }
-    sh.h = H; const bad = new Set(); let gap = null;
+    sh.h = H; if (!marks) continue; const bad = new Set(); let gap = null;
     G.forEach((g, i) => { if (g.u[0] < -.01 || g.u[1] < -.01 || g.u[2] > lay.w + .01 || g.u[3] > H + .01 || [0, lay.w - MARK].some(x => [0, H - MARK].some(y => hits(g, x, y, MARK)))) bad.add(i); });
     const ix = G.map((_, i) => i).sort((a, b) => G[a].u[0] - G[b].u[0]);
     for (let a = 0; a < ix.length; a++) for (let b = a + 1; b < ix.length; b++) {
@@ -351,7 +395,7 @@ function finish(lay) {
       const over = d < .05 || pairDist(A.q, B.q, .01) <= 0 || inside(A.c[0][0][0], A.c[0][0][1], B.c) || inside(B.c[0][0][0], B.c[0][0][1], A.c); if (over) { bad.add(ix[a]); bad.add(ix[b]); }
     }
     sh.bad = [...bad].sort((a, b) => a - b); sh.gap = gap === null ? null : +gap.toFixed(2);
-    sh.cover = +(100 * sh.items.reduce((s, p) => s + lay.items[p.key].area, 0) / (lay.w * H)).toFixed(1); markSheet(lay, sh, G, total);
+    sh.cover = +(100 * sh.items.reduce((s, p) => s + lay.items[p.key].area, 0) / (lay.w * H)).toFixed(1); if (marks) markSheet(lay, sh, G, total, tags[lay.sheets.indexOf(sh)]);
   }
   return lay;
 }

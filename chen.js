@@ -69,15 +69,15 @@ class Press {
 const cellOf = (u, p, m) => { const a = p.k * 90, o = stampOf(u, a); return [Math.round((p.x - m + o.ox) / RES), Math.round((p.y - m + o.oy) / RES)]; };
 const outArea = (u) => u.outer.reduce((s, r) => s + Math.abs(area(r)), 0);
 /* chạy đua nhiều luồng; luồng nào hết đè trước thì lấy */
-function race(units, start, W, H, fixed, ms, tick) {
+function race(units, start, W, H, fixed, ms, tick, keep) {
   const kinds = units.map(({ key, w, h, outer, area, angs }) => ({ key, w, h, outer, area, angs })), n = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) >> 1)), steps = [[[2, .5], [1, 1]], [[2, .35], [1, 1]], [[1, 1]], [[3, .3], [2, .6], [1, 1]]];
   return new Promise(ok => {
     const ws = [], best = Array(n).fill(1e9), t0 = Date.now(); let left = n; const done = (r) => { clearInterval(iv); for (const w of ws) w.terminate(); ok(r); };
     const iv = setInterval(() => { const q = (Date.now() - t0) / ms; tick(q); if (q > 1.3 || (q > .5 && Math.min(...best) > 60)) done(null); }, 300);
     for (let i = 0; i < n; i++) {
-      const w = new Worker('chen.js' + self.location.search); ws.push(w); w.onerror = () => { if (!--left) done(null); };
+      const w = new Worker('chen.js' + self.location.search); ws.push(w); w.onerror = (e) => { e.preventDefault(); if (!--left) done(null); };
       w.onmessage = ({ data: d }) => { best[i] = Math.min(best[i], d.best); if (d.end) { if (d.ok) done(d.pos); else if (!--left) done(null); } };
-      const st = i % 2 ? start.map(({ i, a }) => ({ i, a })) : start; w.postMessage({ res: RES, kinds, W, H, fixed, start: st, seed: 11 + i * 7, ms, steps: steps[(i >> 1) % 4] });
+      const st = i % 2 && !keep ? start.map(({ i, a }) => ({ i, a })) : start; w.postMessage({ res: RES, kinds, W, H, fixed, start: st, seed: 11 + i * 7, ms, steps: steps[(i >> 1) % 4] });
     }
   });
 }
@@ -97,15 +97,17 @@ async function moreSets(set, k, full, w, h, m, blocks, rotate, limit, ms, tick) 
   return [k, full];
 }
 /* ép tấm lẻ cho ngắn lại; ô góc dưới dời theo mép mới */
-async function shorter(s, us, w, h, m, blocks, rotate, ms, tick) {
+async function shorter(s, us, w, h, m, blocks, rotate, ms, tick, keep) {
   if (!pressable(us) || s.labels.length > 1 || s.lines.length) return s; const own = ownAngles(us, w, h, m, rotate, 1000), K = pressKinds(withOwn(us, own), rotate), end = Date.now() + ms, lab = s.labels.map(q => [q.x - 1, q.y - 1, q.w + 2, q.h + 2]), A = us.reduce((a, u) => a + outArea(u), 0); let step = .06;
   while (end - Date.now() > 1500 && step > .012) {
     const low = s.bottom(), h2 = Math.max(60, Math.floor(low * (1 - step)) + m), B = blocks.filter(b => b[1] < h / 2).concat(lab), e = blank(w, h2, m, B, false); if (A > e.W * e.H * RES * RES * .92) { step /= 2; continue; }
-    const r = await race(K, startOf(s, K, m), e.W, e.H, solidOf(e, 99), Math.min(end - Date.now(), ms * .5), q => tick(1 - (end - Date.now()) / ms)); if (!r) { step /= 2; continue; }
-    const z = sheetOf(r, K, w, h, m, blocks.concat(lab)); z.labels = s.labels; if (z.bottom() >= low) break; s = z;
+    const r = await race(K, startOf(s, K, m), e.W, e.H, solidOf(e, 99), Math.min(end - Date.now(), ms * .5), q => tick(1 - (end - Date.now()) / ms), keep); if (!r) { step /= 2; continue; }
+    const z = sheetOf(r, K, w, h, m, blocks.concat(lab)); z.labels = s.labels; if (z.bottom() >= low) break; s = z; keep?.push(s);
   }
   return s;
 }
+/* ép sát tấm có nhiều đơn mà giữ chỗ đứng của từng hình (hình ra đúng thứ tự hình vào) -> các bước ép, ngắn dần */
+const squeeze = async (items, us, w, h, m, blocks, rotate, tick) => { const K = pressKinds(us, rotate), steps = []; await shorter(sheetOf(startOf({ items }, K, m), K, w, h, m, blocks), us, w, h, m, blocks, rotate, 14000, tick, steps); return steps; };
 /* bớt hình thừa khỏi tấm đầy, bỏ từ dưới lên */
 function thin(full, us, K, w, h, m, blocks) { const need = new Map(); for (const u of us) need.set(u.key, (need.get(u.key) || 0) + 1); const s = new Sheet(w, h, m, blocks); for (const p of startOf(full, K, m).sort((a, b) => a.y - b.y)) { const k = K[p.i].key, n = need.get(k) || 0; if (n) { need.set(k, n - 1); putAt(s, K[p.i], p.a, p.x, p.y, 0, false); } } return s; }
 /* số hình nhiều nhất của riêng một mẫu trên 1 tấm */
@@ -118,14 +120,14 @@ function caps(units, w, h, m, blocks, rotate) {
   return new Promise(ok => {
     const ws = []; let next = 0, live = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) >> 1)); const stop = () => { clearTimeout(tm); for (const w of ws) w.terminate(); ok(out); }, tm = setTimeout(stop, 15000);
     const give = (x) => { const u = K[next++]; if (!u) { x.terminate(); if (!--live) stop(); return; } x.key = u.key; x.postMessage({ cap: 1, res: RES, u: { key: u.key, w: u.w, h: u.h, outer: u.outer, area: u.area }, w, h, m, blocks, rotate }); };
-    for (let i = live; i--;) { const x = new Worker('chen.js' + self.location.search); ws.push(x); x.onmessage = ({ data }) => { out.set(x.key, data); give(x); }; x.onerror = () => { x.terminate(); if (!--live) stop(); }; give(x); }
+    for (let i = live; i--;) { const x = new Worker('chen.js' + self.location.search); ws.push(x); x.onmessage = ({ data }) => { out.set(x.key, data); give(x); }; x.onerror = (e) => { e.preventDefault(); x.terminate(); if (!--live) stop(); }; give(x); }
   });
 }
 if (self.location.pathname.endsWith('chen.js')) onmessage = ({ data: d }) => {
   if (d.cap) { RES = d.res; NFP = new Map(); TT.clear(); postMessage(capOf({ ...d.u, T: new Map() }, d.w, d.h, d.m, d.blocks, d.rotate)); return; }
   RES = d.res; const K = d.kinds.map(k => ({ ...k, T: new Map() })), t0 = Date.now(), one = Math.round(1 / RES); let t = t0, s = d.start, P, ok = false;
   for (const [C, part] of d.steps || [[2, .5], [1, 1]]) {           // lưới 2 mm cho nhanh, rồi 1 mm cho sát
-    P = new Press(K, d.W, d.H, d.fixed, C * one, d.seed); P.load(s); ok = P.solve(t0 + d.ms * part, () => { if (Date.now() - t > 400) { t = Date.now(); postMessage({ best: P.best }); } }); s = P.out(); if (ok) break;
+    P = new Press(K, d.W, d.H, d.fixed, C * one, d.seed); P.load(s); if (P.P.some(p => !p.t)) { P.best = 1e9; break; } ok = P.solve(t0 + d.ms * part, () => { if (Date.now() - t > 400) { t = Date.now(); postMessage({ best: P.best }); } }); s = P.out(); if (ok) break;
   }
   postMessage({ end: 1, ok, best: P.best, pos: s });
 };
