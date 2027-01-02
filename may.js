@@ -90,10 +90,10 @@ async function shapeOf(q, s, off, items, cache) {
   const o = { offset: off, smooth: s.smooth_mm, join: s.join_mm, minHole: s.min_hole_mm, holes, hd, ring, name: holes.length ? q.name : '', pad: holes.reduce((m, [x, y]) => Math.max(m, hd / 2 + ring + Math.max(-x, -y, x - w, y - h)), 0), gap: s.gap_mm, pgap: s.print_gap_mm }, gk = key + JSON.stringify(o); let G = GEO.get(gk);
   if (!G) {
     const g = gridFor(w, h, o), c = new OffscreenCanvas(g.W, g.H), x = c.getContext('2d', { willReadFrequently: true }), tw = Math.max(1, Math.round(w / g.r)), th = Math.max(1, Math.round(h / g.r)), b = await bitmap(q.id, tw, th); x.imageSmoothingQuality = 'high'; x.drawImage(b, g.P, g.P, w / g.r, h / g.r); b.close();
-    const D = x.getImageData(0, 0, g.W, g.H).data, a = new Uint8Array(g.W * g.H); for (let k = 0; k < a.length; k++) a[k] = D[k * 4 + 3]; G = makeGeometry(a, w, h, g, o); if (GEO.size > 200) GEO.clear(); GEO.set(gk, G);
+    const D = x.getImageData(0, 0, g.W, g.H).data, a = new Uint8Array(g.W * g.H); for (let k = 0; k < a.length; k++) a[k] = D[k * 4 + 3]; G = makeGeometry(a, w, h, g, o); G.mau = edgeColor(D, g.W, g.H, g.r); if (GEO.size > 200) GEO.clear(); GEO.set(gk, G);
   }
   const dpi = Math.min(q.px[0] / w, q.px[1] / h) * 25.4, warn = [...G.warn]; if (G.parts > 1) warn.push(`Hình có ${G.parts} mảnh rời, mỗi mảnh cắt riêng. Muốn dính liền thì tăng "Nối mảnh rời" trong Thông số.`); if (dpi < 150) warn.push(`Ảnh chỉ đạt ${dpi.toFixed(0)} DPI ở cỡ này, in ra có thể mờ.`);
-  items[key] = { id: q.id, name: q.name, w, h, holes, hd, ring, cuts: G.cuts, print: G.print, area: G.area, warn }; return cache[key] = { key, w, h, area: G.area, outer: G.outer, T: new Map() };
+  items[key] = { id: q.id, name: q.name, w, h, holes, hd, ring, cuts: G.cuts, print: G.print, area: G.area, mau: G.mau, warn }; return cache[key] = { key, w, h, area: G.area, outer: G.outer, T: new Map() };
 }
 const NEAT = 35;     // kiểu không thẳng hàng phải ngắn hơn chừng này mm mới lấy
 const press = (low) => low * .84 + NEAT;     // bản thẳng hàng đạt tới mức này là chắc chắn hơn bản ép (ép rút ngắn nhiều nhất khoảng 16%)
@@ -156,7 +156,7 @@ async function build({ req, mat, s }, tick) {
   const unit = (q) => Array(Math.max(0, Math.round(q.qty))).fill(cache[`${q.id}|${+(+q.w_mm).toFixed(2)}|${q.hk || 0}`]), todo = [];
   for (const o of req.orders) { const one = o.items.flatMap(unit), code = String(o.code || '').trim().slice(0, 40), want = Math.max(1, Math.round(o.count) || 1), t = wordsOf(code, one.length * want, one.length * want + 1); if (one.length) todo.push({ i: todo.length, one, code, by: o.by === 'sheets', want, label: code ? [t, textW(t) + 1, TEXT * 1.2] : null }); } if (!todo.length) throw Error('Chưa có hình nào để xếp.');
   const big = Object.values(items).reduce((a, i) => Math.max(a, Math.hypot(i.w, i.h)), 0); RES = big <= 160 ? .25 : .5;
-  const wide = Math.max(0, 2 * KE - Math.min(s.gap_mm, s.print_gap_mm)), band = Math.max(BAND, wide); WIDE = wide ? Math.ceil(wide / RES) + 1 : 0;     // hai đơn khác nhau cách nhau đủ để vạch ở giữa xa hình mỗi bên KE
+  const nen = Math.max(0, +s.nen?.[req.material] || 0), wide = Math.max(0, 2 * (KE + nen) - Math.min(s.gap_mm, s.print_gap_mm)), band = Math.max(BAND, wide); WIDE = wide ? Math.ceil(wide / RES) + 1 : 0;     // hai đơn khác nhau cách nhau đủ để vạch ở giữa xa hình mỗi bên KE
   const c = MARK + 1, B = [[0, 0, c, c], [w - c, 0, c, c], [0, h - c, c, c], [w - c, h - c, c, c]]; tick(.4, 'Đang xếp');     // chữ số tấm và mã đơn đặt sau cùng vào khe trống, không giành chỗ của hình
   /* chỗ chừa sẵn cho mã đơn; tấm hẹp quá thì xuống dòng dưới */
   const top = (lab) => { const x = mat.mirror ? w - c - lab[1] - 2 : c + 1, fits = c < x && x + lab[1] + 1 < w - c; return { text: lab[0], x: fits ? x : m + 1, y: fits ? 1 : c + 1, w: lab[1], h: lab[2] }; };
@@ -165,7 +165,7 @@ async function build({ req, mat, s }, tick) {
     o.sets = sets; for (const [x] of r) { x.labels = tag ? [tag] : []; for (const q of [...x.items, ...x.labels]) q.order = o.i; } if (o.label && !keep && finish({ ...lay, sheets: sheets(r) }).sheets.some(x => x.miss.length)) return alone(o, quick, true);     // kín quá, không còn chỗ ghi mã: xếp lại có chừa chỗ
     notes.push(...ns.map(n => (parts > 1 ? `${o.code || 'Đơn không mã'}: ` : '') + n)); return r;
   };
-  const out = [], pool = [], room = (w - 2 * m) * (h - 2 * m), lay = { w, h, set: { margin_mm: m, trim: s.trim }, flip: mat.mirror, items, orders: todo.map(o => ({ code: o.code, count: o.one.length })) }, sheets = (r) => r.map(([x, copies]) => ({ copies, items: x.items, hold: x.labels }));
+  const out = [], pool = [], room = (w - 2 * m) * (h - 2 * m), lay = { w, h, nen, set: { margin_mm: m, trim: s.trim }, flip: mat.mirror, items, orders: todo.map(o => ({ code: o.code, count: o.one.length })) }, sheets = (r) => r.map(([x, copies]) => ({ copies, items: x.items, hold: x.labels }));
   const page = (ps) => ({ items: ps.map(({ order, ...p }) => order === undefined ? p : { ...p, order }), labels: [] });
   const give = (sh) => { const same = new Map(), to = (v) => v.map(q => ({ ...q, order: pool[q.order].o.i })); for (const y of sh) { const x = { items: to(y.items), labels: to(y.labels) }, k = x.items.map(p => [p.key, p.k, p.x, p.y, p.order].join()).sort().join(';'); same.has(k) ? same.get(k)[1]++ : same.set(k, [x, 1]); } return [...same.values()]; };     // tấm giống hệt nhau thì in chung một file
   /* ít tấm trước, rồi tới tấm ngắn; đơn bị tách thêm một cụm coi như dài thêm TORN mm, kiểu không thẳng hàng phải ngắn hơn rõ mới lấy */
@@ -214,8 +214,9 @@ async function sinkOf(dir, name) {
   if (dir) { const f = await dir.getFileHandle(name, { create: true }), w = await f.createWritable(); let n = 0; return { write: (d) => { n += d.length; return w.write(d); }, head: (d) => w.write({ type: 'write', position: 0, data: d }), close: () => w.close(), abort: () => w.abort().catch(() => { }), size: () => n }; }
   const P = []; let n = 0, blob = null; return { write: async (d) => { n += d.length; P.push(new Blob([d])); }, head: async (d) => { P[0] = new Blob([d]); }, close: async () => { blob = new Blob(P, { type: 'application/octet-stream' }); }, abort() { }, size: () => n, blob: () => blob };
 }
-async function exportAll({ id, sheets, name, mat, lzw: z, dir }, tick) {
+async function exportAll({ id, sheets, name, mat, lzw: z, dir, mau }, tick) {     // mau: màu nền người dùng tự chọn theo mã hình
   await loadData(); if (!L || L.id !== id) throw Error('Bản xếp đã cũ, hãy bấm Xếp file lại.'); if (L.sheets.some(s => s.bad.length)) throw Error('Có hình đang chạm nhau hoặc ra ngoài khổ (viền đỏ). Hãy sửa trước khi xuất.');
+  for (const i of Object.values(L.items)) i.nen = mau?.[i.id] || i.mau;
   const base = `${safe(name || L.name)} - ${mat.file}`, n = L.sheets.length; let folder = '', d = dir;
   const names = []; let zn = base + '.zip';
   if (dir) { const t = new Date(), p = (v) => String(v).padStart(2, '0'); d = await dir.getDirectoryHandle(`${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}`, { create: true }); try { await d.getFileHandle(zn); zn = `${base} (${p(t.getHours())}h${p(t.getMinutes())}.${p(t.getSeconds())}).zip`; } catch { } folder = `${dir.name}\\${d.name}`; }

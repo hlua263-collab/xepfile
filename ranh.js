@@ -25,10 +25,10 @@ function chainsOf(near, W, H) {
   return out;
 }
 /* kéo thẳng đường biên: ít đoạn nhất mà không chạm hình, không nhảy sang phía bên kia của hình nào */
-function pullLine(c, D, W, H, pins) {
+function pullLine(c, D, W, H, pins, ke = KE) {
   const P = c.slice(0, -1).filter((_, i) => i % 2 === 0).concat([c[c.length - 1]]), at = (x, y) => D[Math.min(H - 1, Math.max(0, Math.floor(y))) * W + Math.min(W - 1, Math.max(0, Math.floor(x)))], d = P.map(p => at(...p));
   const ok = (i, j) => {
-    const [x0, y0] = P[i], [x1, y1] = P[j], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0))); let lim = 1e9; for (let k = i; k <= j; k++) lim = Math.min(lim, d[k]); lim = Math.max(.5, Math.min(KE + .4, .98 * lim)); for (let k = 0; k <= n; k++) if (at(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n) < lim) return false;
+    const [x0, y0] = P[i], [x1, y1] = P[j], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0))); let lim = 1e9; for (let k = i; k <= j; k++) lim = Math.min(lim, d[k]); lim = Math.max(.5, Math.min(ke + .4, .98 * lim)); for (let k = 0; k <= n; k++) if (at(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n) < lim) return false;
     const Q = P.slice(i, j + 1), [a, b, e, f] = bbox([Q]); return !pins.some(([x, y]) => a < x && x < e && b < y && y < f && inside(x, y, [Q]));
   };
   const out = [P[0]], n = P.length - 1; for (let i = 0; i < n;) { let s = n - i; while (s > 1 && !ok(i, i + s)) s = Math.floor(s * .88); i += Math.max(1, s); out.push(P[i]); }
@@ -87,6 +87,7 @@ function cornerText(t, base, W, H, w, h, flip) {
 }
 /* G: hình thật đã đặt {c: nét cắt, q: vùng in}. Ghi sh.lines, sh.labels, sh.miss (đơn không còn chỗ ghi) */
 function markSheet(lay, sh, G, total, name) {
+  const nen = lay.nen || 0, ke = KE + nen;     // lớp nền tràn ra ngoài hình cũng phải cách vạch đủ KE, chữ không nằm trên nền
   sh.lines = []; sh.labels = []; sh.miss = []; sh.tag = sh.tam = sh.ke = null; const ks = [...new Set(sh.items.map(p => p.order))].sort((a, b) => a - b); if (!ks.length) return;
   const W = Math.floor(lay.w / RG), H = Math.floor(sh.h / RG), own = new Uint8Array(W * H), pins = [];
   sh.items.forEach((p, i) => {
@@ -98,10 +99,10 @@ function markSheet(lay, sh, G, total, name) {
   const far = nearestOf(own, W, H)[0], keep = new Map();
   for (const q of sh.hold || []) if (ks.includes(q.order) && q.y + q.h <= sh.h) { const a = [Math.floor(q.x / RG), Math.floor(q.y / RG), Math.ceil((q.x + q.w) / RG), Math.ceil((q.y + q.h) / RG)]; let ok = true; for (let y = a[1]; ok && y < a[3]; y++) for (let x = a[0]; x < a[2]; x++) if (own[y * W + x]) { ok = false; break; } if (ok) keep.set(q.order, [a, q]); }     // chỗ đã chừa sẵn, còn trống thì tính là của đơn đó
   for (const [k, [a]] of keep) for (let y = a[1]; y < a[3]; y++) own.fill(ks.indexOf(k) + 1, y * W + a[0], y * W + a[2]);
-  const [D, near] = nearestOf(own, W, H); if (ks.length > 1) { const S = G.flatMap(g => [...g.c, ...g.q]).flatMap(r => r.map((p, i) => { const q = r[(i || r.length) - 1]; return [q[0], q[1], p[0], p[1]]; })), E = cellsOf(S); sh.lines = chainsOf(near, W, H).filter(c => c.length > 1).map(c => centreLine(pullLine(c, D, W, H, pins), E, lay.w, sh.h));
-    let m = 1e9; for (const l of sh.lines) for (let i = 1; i < l.length; i++) { const a = l[i - 1], b = l[i], x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]); for (const e of S) if (Math.max(e[0], e[2]) > x0 - m && Math.min(e[0], e[2]) < x1 + m && Math.max(e[1], e[3]) > y0 - m && Math.min(e[1], e[3]) < y1 + m) m = Math.min(m, segDist(a, b, [e[0], e[1]], [e[2], e[3]])); } if (m < 1e9) sh.ke = +m.toFixed(2);     // hình gần vạch nhất
+  const [D, near] = nearestOf(own, W, H); if (ks.length > 1) { const S = G.flatMap(g => [...g.c, ...g.q]).flatMap(r => r.map((p, i) => { const q = r[(i || r.length) - 1]; return [q[0], q[1], p[0], p[1]]; })), E = cellsOf(S); sh.lines = chainsOf(near, W, H).filter(c => c.length > 1).map(c => centreLine(pullLine(c, D, W, H, pins, ke), E, lay.w, sh.h, ke + .08));
+    let m = 1e9; for (const l of sh.lines) for (let i = 1; i < l.length; i++) { const a = l[i - 1], b = l[i], x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]); for (const e of S) if (Math.max(e[0], e[2]) > x0 - m && Math.min(e[0], e[2]) < x1 + m && Math.max(e[1], e[3]) > y0 - m && Math.min(e[1], e[3]) < y1 + m) m = Math.min(m, segDist(a, b, [e[0], e[1]], [e[2], e[3]])); } if (m < 1e9) sh.ke = +(m - nen).toFixed(2);     // hình gần vạch nhất
   } const [zone, at] = sidesOf(sh.lines, W, H, pins);
-  const e = Math.ceil(1 / RG), base = new Uint8Array(W * H); for (let y = e; y < H - e; y++) for (let x = e; x < W - e; x++) base[y * W + x] = far[y * W + x] >= .8 ? 1 : 0; for (const [x, y, w, h] of [[0, 0, 11, 11], [lay.w - 11, 0, 11, 11], [0, sh.h - 11, 11, 11], [lay.w - 11, sh.h - 11, 11, 11]]) for (let j = Math.max(0, Math.floor(y / RG)); j < Math.min(H, Math.ceil((y + h) / RG)); j++) base.fill(0, j * W + Math.max(0, Math.floor(x / RG)), j * W + Math.min(W, Math.ceil((x + w) / RG)));
+  const e = Math.ceil(1 / RG), base = new Uint8Array(W * H); for (let y = e; y < H - e; y++) for (let x = e; x < W - e; x++) base[y * W + x] = far[y * W + x] >= .8 + nen ? 1 : 0; for (const [x, y, w, h] of [[0, 0, 11, 11], [lay.w - 11, 0, 11, 11], [0, sh.h - 11, 11, 11], [lay.w - 11, sh.h - 11, 11, 11]]) for (let j = Math.max(0, Math.floor(y / RG)); j < Math.min(H, Math.ceil((y + h) / RG)); j++) base.fill(0, j * W + Math.max(0, Math.floor(x / RG)), j * W + Math.min(W, Math.ceil((x + w) / RG)));
   for (let i = 0; i < base.length; i++) if (!zone[i]) base[i] = 0;
   const g = sh.tag = cornerText('goc', base, W, H, lay.w, sh.h, lay.flip), wipe = (g) => { for (let y = Math.max(0, Math.floor(g.y / RG) - 2); y < Math.min(H, Math.ceil((g.y + g.h) / RG) + 2); y++) base.fill(0, y * W + Math.max(0, Math.floor(g.x / RG) - 2), y * W + Math.min(W, Math.ceil((g.x + g.w) / RG) + 2)); };     // chữ góc giữ chỗ trước, các chữ khác điền vào chỗ còn trống
   if (g) wipe(g);

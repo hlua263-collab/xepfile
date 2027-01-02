@@ -145,6 +145,17 @@ function makeGeometry(alpha, w, h, g, o) {
   const fin = (cs, t) => cs.map(c => mm(simplify(c, t / r))).filter(c => c.length > 2);
   return { cuts: [...fin(cut, .03), ...circles], print: fin(pr, .05), warn, parts, outer: outerOf(dc, dp, g, o), area: outerArea(cut) - circles.length * Math.PI * o.hd * o.hd / 4 };
 }
+/* màu viền ngoài cùng: màu gặp nhiều nhất trong dải sát mép hình. D: RGBA trên lưới r mm */
+function edgeColor(D, W, H, r) {
+  const n = W * H, F = new Float32Array(n); for (let k = 0; k < n; k++) F[k] = .5 - D[k * 4 + 3] / 255;
+  const f = sdf(F, W, H), lo = Math.max(.1, r), hi = lo + .35, C = new Int32Array(4096); let P = [];
+  for (let k = 0; k < n; k++) { const z = -f[k] * r; if (z >= lo && z <= hi && D[k * 4 + 3] > 250) P.push(k * 4); }
+  if (P.length < 50) { P = []; for (let k = 0; k < n; k++) if (D[k * 4 + 3] > 127) P.push(k * 4); } if (!P.length) return '#ffffff';
+  for (const p of P) C[(D[p] >> 4) << 8 | (D[p + 1] >> 4) << 4 | D[p + 2] >> 4]++;
+  let best = -1, at = [0, 0, 0]; for (let c = 0; c < 4096; c++) { if (!C[c]) continue; const a = c >> 8, b = c >> 4 & 15, d = c & 15; let s = C[c] * .01; for (let i = Math.max(0, a - 1); i <= Math.min(15, a + 1); i++) for (let j = Math.max(0, b - 1); j <= Math.min(15, b + 1); j++) for (let k = Math.max(0, d - 1); k <= Math.min(15, d + 1); k++) s += C[i << 8 | j << 4 | k]; if (s > best) { best = s; at = [a, b, d]; } }
+  const m = [0, 0, 0]; let q = 0; for (const p of P) if ([0, 1, 2].every(i => Math.abs((D[p + i] >> 4) - at[i]) <= 1)) { q++; for (let i = 0; i < 3; i++) m[i] += D[p + i]; }
+  return '#' + m.map(v => Math.round(v / q).toString(16).padStart(2, '0')).join('');
+}
 const minmax = (a) => { let l = a[0], m = a[0]; for (const v of a) { if (v < l) l = v; if (v > m) m = v; } return [l, m]; };
 
 /* Viền ngoài của vùng cấm (nét cắt + nửa khe, vùng in + nửa khe), mm. Lỗ bên trong coi như đã lấp */

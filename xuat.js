@@ -118,6 +118,18 @@ function rotArt(b, it, k, fl) {
   }
   x0.canvas.width = W; x0.canvas.height = H; x0.putImageData(out, 0, 0); return x0.canvas.transferToImageBitmap();
 }
+/* Lớp nền dưới hình: tô đặc nét cắt và vùng in rồi nới ra lay.nen mm, cắt lệch không lộ gỗ. Vẽ từ rộng vào hẹp nên 2 nền cạnh nhau chia đôi khe */
+function underlay(lay, sh, fl) {
+  const e = lay.nen, paths = new Map(), n = Math.ceil(e / .25), FX = (x, w) => fl ? lay.w - x - w : x, c = .5; if (!e) return null;
+  const pa = (R) => { const q = new Path2D(); for (const r of R) { r.forEach((v, i) => i ? q.lineTo(v[0], v[1]) : q.moveTo(v[0], v[1])); q.closePath(); } return q; };
+  const I = sh.items.map(p => { const it = lay.items[p.key], t = turn(p.k, it.w, it.h), s = fl ? -1 : 1; if (!paths.has(p.key)) { let o = 0; for (const r of it.cuts) for (const [x, y] of r) o = Math.max(o, -x, -y, x - it.w, y - it.h); paths.set(p.key, [pa(it.cuts), pa(it.print), pa([...it.cuts, ...it.print]), o + e + 1]); } const q = paths.get(p.key); return { q, col: it.nen, m: [t.c * PX * s, t.s * PX, -t.s * PX * s, t.c * PX, FX(p.x + t.tx, 0) * PX, (p.y + t.ty) * PX], a: (p.y - q[3]) * PX, b: (p.y + t.h + q[3]) * PX }; });
+  const off = [...[0, lay.w - MARK].flatMap(x => [0, sh.h - MARK].map(y => [x, y, MARK, MARK])), ...[...sh.labels, sh.tag, sh.tam].filter(Boolean).map(t => [FX(t.x, t.w), t.y, t.w, t.h])];     // chừa ô đen ở góc và chữ
+  return (cx, y0, h) => {
+    const V = I.filter(q => q.a < y0 + h && q.b > y0); if (!V.length) return; cx.save(); cx.setTransform(1, 0, 0, 1, 0, -y0); const k = new Path2D(); k.rect(-9, y0 - 9, lay.w * PX + 18, h + 18); for (const [x, y, w, z] of off) k.rect((x - c) * PX, (y - c) * PX, (w + 2 * c) * PX, (z + 2 * c) * PX); cx.clip(k, 'evenodd'); cx.lineJoin = 'round';
+    for (let i = n; i >= 0; i--) for (const { q, col, m } of V) { cx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5] - y0); if (i) { cx.strokeStyle = col; cx.lineWidth = 2 * e * i / n; cx.stroke(q[2]); } else { cx.fillStyle = col; cx.fill(q[0], 'evenodd'); cx.fill(q[1], 'evenodd'); } }
+    cx.restore();
+  };
+}
 async function buildTif(sink, lay, sh, mat, useLzw, getArt, tick) {
   const W = Math.round(lay.w * PX), H = Math.round(sh.h * PX), ch = mat.white ? 5 : 4, fl = mat.mirror, BH = 512;
   const art = new Map(); let n = 0; const keys = [...new Set(sh.items.map(p => p.key))];
@@ -128,10 +140,10 @@ async function buildTif(sink, lay, sh, mat, useLzw, getArt, tick) {
     if (!Number.isInteger(p.k)) { const n = p.key + '@' + p.k; if (!art.has(n)) art.set(n, rotArt(b, it, p.k, fl)); b = art.get(n); return { b, k: -1, x: Math.round((fl ? lay.w - p.x - rw : p.x) * PX), y: Math.round(p.y * PX), w: b.width, h: b.height }; }
     return { b, k: p.k, x: Math.round((fl ? lay.w - p.x - rw : p.x) * PX), y: Math.round(p.y * PX), w: p.k % 2 ? b.height : b.width, h: p.k % 2 ? b.width : b.height };
   });
-  const FX = (x) => fl ? lay.w - x : x, mk = Math.round(MARK * PX), offs = [], cnts = [], ly = Math.max(W, H) <= 30000 ? new Layer(W, H) : null; let at = 8, ps = null;   // Photoshop chỉ nhận layer tới 30000 điểm ảnh
+  const under = underlay(lay, sh, fl), FX = (x) => fl ? lay.w - x : x, mk = Math.round(MARK * PX), offs = [], cnts = [], ly = Math.max(W, H) <= 30000 ? new Layer(W, H) : null; let at = 8, ps = null;   // Photoshop chỉ nhận layer tới 30000 điểm ảnh
   await sink.write(new Uint8Array(8));
   for (let y0 = 0; y0 < H; y0 += BH) {
-    const h = Math.min(BH, H - y0); cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, W, BH); cx.imageSmoothingEnabled = false;
+    const h = Math.min(BH, H - y0); cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, W, BH); cx.imageSmoothingEnabled = false; under?.(cx, y0, h);
     for (const q of P) {
       if (q.y >= y0 + h || q.y + q.h <= y0) continue; const m = [[1, 0, 0, 1, 0, 0], [0, 1, -1, 0, q.w, 0], [-1, 0, 0, -1, q.w, q.h], [0, -1, 1, 0, 0, q.h]][q.k];
       cx.setTransform(1, 0, 0, 1, q.x, q.y - y0); if (q.k < 0) { cx.drawImage(q.b, 0, 0); continue; } if (fl) cx.transform(-1, 0, 0, 1, q.w, 0); cx.transform(...m); cx.drawImage(q.b, 0, 0);

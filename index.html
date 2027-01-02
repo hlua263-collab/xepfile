@@ -73,6 +73,7 @@ dialog{border:0;border-radius:12px;padding:18px 20px;width:min(720px,92vw);max-h
 </main>
 <dialog id="dset"><h2 style="font-size:17px">Thông số</h2>
  <b>Nét cắt so với mép hình (mm)</b><div class="mut">Số âm: ăn vào trong hình. Số dương: ra ngoài hình.</div><div class="g" id="offs"></div>
+ <b style="display:block;margin-top:12px">Lớp nền tràn ra ngoài hình (mm)</b><div class="mut">Cùng màu viền ngoài cùng của hình, để cắt lệch không bị lộ. 0 là không có nền.</div><div class="g" id="nens"></div>
  <div class="g" id="nums"></div>
  <label class="c"><input type="checkbox" id="s_rotate">Cho phép xoay hình 360°</label><label class="c"><input type="checkbox" id="s_trim">Cắt ngắn chiều dọc tấm theo phần đã dùng</label><label class="c"><input type="checkbox" id="s_tif_lzw">Nén TIF kiểu LZW (file nhỏ hơn, xuất lâu hơn)</label>
  <label class="c"><input type="checkbox" id="s_download">Lưu vào mục Tải xuống của trình duyệt, không chọn thư mục</label>
@@ -86,4 +87,4 @@ dialog{border:0;border-radius:12px;padding:18px 20px;width:min(720px,92vw);max-h
  <div id="h_msg" class="err" role="status" style="margin-top:8px"></div>
  <div class="row" style="margin-top:14px;justify-content:flex-end"><button id="h_clr" style="margin-right:auto">Xoá hết lỗ</button><button data-close>Huỷ</button><button class="p" id="h_ok">Lưu</button></div></dialog>
 <dialog id="dhis"><div class="row"><h2 style="font-size:17px;flex:1">Đã xuất</h2><button data-close>Đóng</button></div><div id="his"></div></dialog>
-<script src="app.js?v=19"></script></body></html>
+<script src="app.js?v=20"></script></body></html>
