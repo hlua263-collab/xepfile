@@ -224,14 +224,14 @@ async function sinkOf(dir, name) {
 }
 async function exportAll({ id, sheets, name, mat, lzw: z, dir }, tick) {
   await loadData(); if (!L || L.id !== id) throw Error('Bản xếp đã cũ, hãy bấm Xếp file lại.'); if (L.sheets.some(s => s.bad.length)) throw Error('Có hình đang chạm nhau hoặc ra ngoài khổ (viền đỏ). Hãy sửa trước khi xuất.');
-  const base = `${safe(name || L.name)} - ${mat.file}`, n = L.sheets.length, tags = tagsOf(L.sheets); let folder = '', d = dir;
+  const base = `${safe(name || L.name)} - ${mat.file}`, n = L.sheets.length; let folder = '', d = dir;
   const names = []; let zn = base + '.zip';
   if (dir) { const t = new Date(), p = (v) => String(v).padStart(2, '0'); d = await dir.getDirectoryHandle(`${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}`, { create: true }); try { await d.getFileHandle(zn); zn = `${base} (${p(t.getHours())}h${p(t.getMinutes())}.${p(t.getSeconds())}).zip`; } catch { } folder = `${dir.name}\\${d.name}`; }
   const s = await sinkOf(d, zn), Z = new Zip(s);     // file cắt và file in chung một file zip
   const one = async (nm, tk, fn) => { const q = await sinkOf(null, nm); await fn(q); await Z.add(nm, q.blob(), tk); names.push(nm); };
   try {
-    await one(`${base} - file cat.dxf`, undefined, async q => { await q.write(new TextEncoder().encode(buildDxf(L, mat, tags))); await q.close(); });
-    for (let i = 0; i < n; i++) { const sh = L.sheets[i]; await one(`${base} - file in${n > 1 ? '-' + String(i + 1).padStart(2, '0') : ''}${sh.copies > 1 ? ` (in ${sh.copies} tam)` : ''}.tif`, q => tick((i + .6 + .4 * q) / n, `Đang nén file in ${i + 1}/${n}`), t => buildTif(t, L, sh, mat, tags[i], z, (it, w, h) => printArt(it.id, w, h), q => tick((i + .6 * q) / n, `Đang tạo file in ${i + 1}/${n}`))); }
+    await one(`${base} - file cat.dxf`, undefined, async q => { await q.write(new TextEncoder().encode(buildDxf(L, mat))); await q.close(); });
+    for (let i = 0; i < n; i++) { const sh = L.sheets[i]; await one(`${base} - file in${n > 1 ? '-' + String(i + 1).padStart(2, '0') : ''}${sh.copies > 1 ? ` (in ${sh.copies} tam)` : ''}.tif`, q => tick((i + .6 + .4 * q) / n, `Đang nén file in ${i + 1}/${n}`), t => buildTif(t, L, sh, mat, z, (it, w, h) => printArt(it.id, w, h), q => tick((i + .6 * q) / n, `Đang tạo file in ${i + 1}/${n}`))); }
     await Z.end();
   } catch (e) { s.abort(); if (d) await d.removeEntry(zn).catch(() => { }); throw e?.name === 'QuotaExceededError' ? Error('Ổ đĩa không đủ chỗ trống.') : e; }
   return { folder, base: zn.replace(/\.zip$/, ''), tif: n, names, files: [{ name: zn, mb: +(s.size() / 1e6).toFixed(1), blob: s.blob?.() }] };

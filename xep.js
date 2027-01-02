@@ -376,7 +376,7 @@ function pairDist(A, B, far) {           // khoảng cách 2 bộ vòng, bỏ qu
   return m;
 }
 const MARK = 10, TEXT = 7;
-const tagsOf = (S) => S.map((s, i) => 'goc' + (S.length > 1 ? `   tam ${i + 1}` : '') + (s.copies > 1 ? ` (in ${s.copies} tam)` : ''));
+const tagsOf = (S) => S.map((s, i) => [S.length > 1 ? `tam ${i + 1}` : '', s.copies > 1 ? `(in ${s.copies} tam)` : ''].filter(Boolean).join(' '));
 function finish(lay, marks = true) {
   const tags = tagsOf(lay.sheets);
   const total = lay.orders.map(() => 0); for (const sh of lay.sheets) for (const p of sh.items) total[p.order] += sh.copies;
@@ -387,7 +387,7 @@ function finish(lay, marks = true) {
     let H = lay.h; const M = MARK + 1, cx = [0, lay.w - M];
     if (lay.set.trim) { H = Math.min(H, Math.max(50, Math.ceil((low + lay.set.margin_mm - .01) / 10) * 10)); while (H < lay.h && G.some(g => cx.some(x => hits(g, x, H - M, M)))) H = Math.min(lay.h, H + 5); }
     sh.h = H; if (!marks) continue;
-    for (let more = 0; more < 3; more++) {     // 4 góc đều kín thì nới tấm thêm 5 mm để có chỗ cho chữ số tấm
+    for (let more = 0; more < 3; more++) {     // 4 góc đều kín thì nới tấm thêm 5 mm để có chỗ cho chữ góc
     if (more) sh.h = H = Math.min(lay.h, H + 5); const bad = new Set(); let gap = null;
     G.forEach((g, i) => { if (g.u[0] < -.01 || g.u[1] < -.01 || g.u[2] > lay.w + .01 || g.u[3] > H + .01 || [0, lay.w - MARK].some(x => [0, H - MARK].some(y => hits(g, x, y, MARK)))) bad.add(i); });
     const ix = G.map((_, i) => i).sort((a, b) => G[a].u[0] - G[b].u[0]);

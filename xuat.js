@@ -118,7 +118,7 @@ function rotArt(b, it, k, fl) {
   }
   x0.canvas.width = W; x0.canvas.height = H; x0.putImageData(out, 0, 0); return x0.canvas.transferToImageBitmap();
 }
-async function buildTif(sink, lay, sh, mat, tag, useLzw, getArt, tick) {
+async function buildTif(sink, lay, sh, mat, useLzw, getArt, tick) {
   const W = Math.round(lay.w * PX), H = Math.round(sh.h * PX), ch = mat.white ? 5 : 4, fl = mat.mirror, BH = 512;
   const art = new Map(); let n = 0; const keys = [...new Set(sh.items.map(p => p.key))];
   for (const k of keys) { const it = lay.items[k]; art.set(k, clipArt(await getArt(it, Math.max(1, Math.round(it.w * PX)), Math.max(1, Math.round(it.h * PX))), it)); tick(.15 * ++n / keys.length); }
@@ -139,7 +139,7 @@ async function buildTif(sink, lay, sh, mat, tag, useLzw, getArt, tick) {
     cx.setTransform(1, 0, 0, 1, 0, -y0); 
     cx.strokeStyle = '#f00'; cx.lineWidth = 5; cx.lineJoin = 'round'; for (const l of sh.lines) { cx.beginPath(); l.forEach(([x, y], i) => cx[i ? 'lineTo' : 'moveTo'](FX(x) * PX, y * PX)); cx.stroke(); }
     cx.fillStyle = '#000'; for (const x of [0, W - mk]) for (const y of [0, H - mk]) cx.fillRect(x, y, mk, mk);
-    cx.textBaseline = 'alphabetic'; for (const t of sh.tag ? [...sh.labels, { ...sh.tag, text: tag }] : sh.labels) { const x = fl ? lay.w - t.x - t.w : t.x, z = t.size * .905;     // chân chữ Arial
+    cx.textBaseline = 'alphabetic'; for (const t of [...sh.labels, sh.tag, sh.tam].filter(Boolean)) { const x = fl ? lay.w - t.x - t.w : t.x, z = t.size * .905;     // chân chữ Arial
       cx.font = Math.round(t.size * PX) + 'px Arial, sans-serif'; if (t.rot) cx.setTransform(0, -1, 1, 0, Math.round((x + z) * PX), Math.round((t.y + t.h) * PX) - y0); else cx.setTransform(1, 0, 0, 1, Math.round(x * PX), Math.round((t.y + z) * PX) - y0); cx.fillText(t.text, 0, 0); }
     const o = new Uint8Array(W * h * ch); const D = cx.getImageData(0, 0, W, h).data; toCMYK(D, o, ch); if (ly) ly.add(D, o, ch, h);
     if (useLzw) for (let y = 0; y < h; y += 64) { const z = lzw(o.subarray(y * W * ch, Math.min(h, y + 64) * W * ch)); offs.push(at); cnts.push(z.length); await sink.write(z); at += z.length; }
@@ -175,7 +175,7 @@ async function readTif(buf) {
   const dpi = T[282] ? T[282][0] * ((T[296] || [2])[0] === 3 ? 2.54 : 1) : null; return { im, dpi };
 }
 /* ---- DXF: mọi tấm cạnh nhau, gốc (0,0) là góc trên trái tấm 1, đơn vị mm ---- */
-function buildDxf(lay, mat, tags) {
+function buildDxf(lay, mat) {
   const o = []; let hd = 0x1000, X = 0; const f = (v) => String(+v.toFixed(4)), W = lay.w, FX = (x) => mat.mirror ? W - x : x;
   const ent = (t, layer, extra, sub) => o.push('0', t, '5', (hd++).toString(16).toUpperCase(), '330', '17', '100', 'AcDbEntity', '8', layer, ...extra, '100', sub);
   const poly = (P, layer, close) => { ent('LWPOLYLINE', layer, [], 'AcDbPolyline'); o.push('90', String(P.length), '70', close ? '1' : '0'); for (const [x, y] of P) o.push('10', f(X + x), '20', f(-y)); };
@@ -189,7 +189,7 @@ function buildDxf(lay, mat, tags) {
     poly(rect(0, 0, W, sh.h), 'KHUNG_TAM', 1);
     for (const x of [0, W - MARK]) for (const y of [0, sh.h - MARK]) { const r = rect(x, y, MARK, MARK); poly(r, 'DAU_GOC', 1); ent('HATCH', 'DAU_GOC', ['62', '7'], 'AcDbHatch'); o.push('10', '0', '20', '0', '30', '0', '210', '0', '220', '0', '230', '1', '2', 'SOLID', '70', '1', '71', '0', '91', '1', '92', '3', '72', '0', '73', '1', '93', '4'); for (const [a, b] of r) o.push('10', f(X + a), '20', f(-b)); o.push('97', '0', '75', '0', '76', '1', '98', '0'); }
     for (const p of sh.items) { const it = lay.items[p.key]; if (!bz.has(p.key)) bz.set(p.key, it.cuts.map(curveOf)); for (const B of bz.get(p.key)) spline(B, p, it); }
-    const t = sh.tag; if (t) { const x = mat.mirror ? W - t.x - t.w : t.x; ent('TEXT', 'CHU', [], 'AcDbText'); o.push('10', f(X + x + (t.rot ? t.size * .9 : 0)), '20', f(-t.y - (t.rot ? t.h : t.size * .9)), '30', '0', '40', f(t.size * .72), '1', esc(tags[i]), ...(t.rot ? ['50', '90'] : []), '100', 'AcDbText'); }     // vạch chia đơn và mã đơn chỉ nằm trong file in
+    for (const t of [sh.tag, sh.tam]) if (t) { const x = mat.mirror ? W - t.x - t.w : t.x; ent('TEXT', 'CHU', [], 'AcDbText'); o.push('10', f(X + x + (t.rot ? t.size * .9 : 0)), '20', f(-t.y - (t.rot ? t.h : t.size * .9)), '30', '0', '40', f(t.size * .72), '1', esc(t.text), ...(t.rot ? ['50', '90'] : []), '100', 'AcDbText'); }     // vạch chia đơn và mã đơn chỉ nằm trong file in
     X += W + 100;
   });
   return DXF.replace('@@ENT@@', () => o.join('\n'));

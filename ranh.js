@@ -87,12 +87,12 @@ function sidesOf(lines, W, H, pins) {
   let v = 0; return [m, pins.map(([x, y]) => { let n = 0, k = Math.floor(y) * W + Math.floor(x); if (m[k] >= 0) return m[k]; const r = m[k] = ++v; S[n++] = k; while (n) { k = S[--n]; const c = k % W; if (c && m[k - 1] < 0) { m[k - 1] = r; S[n++] = k - 1; } if (c < W - 1 && m[k + 1] < 0) { m[k + 1] = r; S[n++] = k + 1; } if (k >= W && m[k - W] < 0) { m[k - W] = r; S[n++] = k - W; } if (k + W < m.length && m[k + W] < 0) { m[k + W] = r; S[n++] = k + W; } } return r; })];
 }
 /* chỗ trống cho chữ: cỡ lớn nhất, gần giữa các hình của đơn nhất */
-function placeText(t, free, W0, H0, mid, sizes = SIZES, win = [0, 0, W0, H0]) {
+function placeText(t, free, W0, H0, mid, sizes = SIZES, win = [0, 0, W0, H0], rots = [0, 90]) {
   let X = W0, Y = H0, x1 = -1, y1 = -1; const F = new Uint8Array(W0 * H0); for (let y = win[1]; y < win[3]; y++) for (let x = win[0], k = y * W0 + x; x < win[2]; x++, k++) if (free(k)) { F[k] = 1; if (x < X) X = x; if (x > x1) x1 = x; if (y < Y) Y = y; y1 = y; } if (x1 < 0) return null;     // chỉ tìm trong khung của vùng
   const W = x1 - X + 1, H = y1 - Y + 1, S = new Int32Array((W + 1) * (H + 1)); for (let y = 0; y < H; y++) for (let x = 0, r = 0; x < W; x++) { r += F[(y + Y) * W0 + x + X]; S[(y + 1) * (W + 1) + x + 1] = S[y * (W + 1) + x + 1] + r; }
   for (const size of sizes) {
     const w = textW(t) / TEXT * size + 1, h = size * 1.15;
-    for (const rot of [0, 90]) {
+    for (const rot of rots) {
       const bw = Math.ceil(((rot ? h : w) + 2) / RG), bh = Math.ceil(((rot ? w : h) + 2) / RG), A = bw * bh, V = W + 1; let best = 1e18, at = null;
       for (let y = 0; y + bh <= H; y++) for (let x = 0; x + bw <= W; x++) if (S[(y + bh) * V + x + bw] - S[y * V + x + bw] - S[(y + bh) * V + x] + S[y * V + x] === A) { const q = (x + X + bw / 2 - mid[0] / RG) ** 2 + (y + Y + bh / 2 - mid[1] / RG) ** 2; if (q < best) { best = q; at = [x, y]; } }
       if (at) return { text: t, x: +((at[0] + X) * RG + 1).toFixed(2), y: +((at[1] + Y) * RG + 1).toFixed(2), w: +(rot ? h : w).toFixed(2), h: +(rot ? w : h).toFixed(2), size, rot };
@@ -100,18 +100,17 @@ function placeText(t, free, W0, H0, mid, sizes = SIZES, win = [0, 0, W0, H0]) {
   }
   return null;
 }
-/* chữ số tấm chỉ được nằm sát một trong 4 ô vuông góc: góc gốc trước, rồi góc trên bên kia, rồi 2 góc dưới */
+/* chữ góc luôn nằm ngang, sát một trong 4 ô vuông góc: góc gốc trước, rồi góc trên bên kia, rồi 2 góc dưới */
 function cornerText(t, base, W, H, w, h, flip) {
-  const A = 12;
   for (const sizes of [[7, 6, 5, 4], [3.5, 3]]) for (const y of [0, h]) for (const x of flip ? [w, 0] : [0, w]) for (const size of sizes) {
-    const L = 18 + textW(t) / TEXT * size, box = [[L, A], [A, L]].map(([a, b]) => [Math.floor(Math.max(0, x - a) / RG), Math.floor(Math.max(0, y - b) / RG), Math.ceil(Math.min(w, x + a) / RG), Math.ceil(Math.min(h, y + b) / RG)]);     // nằm ngang cạnh ô vuông hoặc dựng dọc theo mép, xa ô vuông nhất là 4 mm
-    const q = placeText(t, i => { if (!base[i]) return false; const X = i % W, Y = (i - X) / W; return box.some(b => X >= b[0] && X < b[2] && Y >= b[1] && Y < b[3]); }, W, H, [x, y], [size], [Math.min(box[0][0], box[1][0]), Math.min(box[0][1], box[1][1]), Math.min(W, Math.max(box[0][2], box[1][2])), Math.min(H, Math.max(box[0][3], box[1][3]))]); if (q) return q;
+    const L = 7 + textW(t) / TEXT * size, box = [[11 + L, 12], [L, 17 + size * 1.15]].map(([a, b]) => [Math.floor(Math.max(0, x - a) / RG), Math.floor(Math.max(0, y - b) / RG), Math.ceil(Math.min(w, x + a) / RG), Math.ceil(Math.min(h, y + b) / RG)]);     // cạnh ô vuông, hoặc ngay trên/dưới nó; xa nhất 4 mm
+    const q = placeText(t, i => { if (!base[i]) return false; const X = i % W, Y = (i - X) / W; return box.some(b => X >= b[0] && X < b[2] && Y >= b[1] && Y < b[3]); }, W, H, [x, y], [size], [Math.min(box[0][0], box[1][0]), Math.min(box[0][1], box[1][1]), Math.min(W, Math.max(box[0][2], box[1][2])), Math.min(H, Math.max(box[0][3], box[1][3]))], [0]); if (q) return q;
   }
   return null;
 }
 /* G: hình thật đã đặt {c: nét cắt, q: vùng in}. Ghi sh.lines, sh.labels, sh.miss (đơn không còn chỗ ghi) */
 function markSheet(lay, sh, G, total, name) {
-  sh.lines = []; sh.labels = []; sh.miss = []; sh.tag = null; const ks = [...new Set(sh.items.map(p => p.order))].sort((a, b) => a - b); if (!ks.length) return;
+  sh.lines = []; sh.labels = []; sh.miss = []; sh.tag = sh.tam = null; const ks = [...new Set(sh.items.map(p => p.order))].sort((a, b) => a - b); if (!ks.length) return;
   const W = Math.floor(lay.w / RG), H = Math.floor(sh.h / RG), own = new Uint8Array(W * H), pins = [];
   sh.items.forEach((p, i) => {
     const v = ks.indexOf(p.order) + 1; for (const r of [...G[i].c, ...G[i].q]) {     // tô đặc từng vòng
@@ -125,8 +124,8 @@ function markSheet(lay, sh, G, total, name) {
   const [D, near] = nearestOf(own, W, H); if (ks.length > 1) { const E = cellsOf(G.flatMap(g => [...g.c, ...g.q]).flatMap(r => r.map((p, i) => { const q = r[(i || r.length) - 1]; return [q[0], q[1], p[0], p[1]]; }))); sh.lines = chainsOf(near, W, H).filter(c => c.length > 1).map(c => centreLine(pullLine(c, D, W, H, pins), E, lay.w, sh.h)); } const [zone, at] = sidesOf(sh.lines, W, H, pins);
   const e = Math.ceil(1 / RG), base = new Uint8Array(W * H); for (let y = e; y < H - e; y++) for (let x = e; x < W - e; x++) base[y * W + x] = far[y * W + x] >= .8 ? 1 : 0; for (const [x, y, w, h] of [[0, 0, 11, 11], [lay.w - 11, 0, 11, 11], [0, sh.h - 11, 11, 11], [lay.w - 11, sh.h - 11, 11, 11]]) for (let j = Math.max(0, Math.floor(y / RG)); j < Math.min(H, Math.ceil((y + h) / RG)); j++) base.fill(0, j * W + Math.max(0, Math.floor(x / RG)), j * W + Math.min(W, Math.ceil((x + w) / RG)));
   for (let i = 0; i < base.length; i++) if (!zone[i]) base[i] = 0;
-  const g = sh.tag = cornerText(name, base, W, H, lay.w, sh.h, lay.flip);     // chữ số tấm giữ chỗ trước, mã đơn tìm chỗ sau
-  if (g) for (let y = Math.max(0, Math.floor(g.y / RG) - 2); y < Math.min(H, Math.ceil((g.y + g.h) / RG) + 2); y++) base.fill(0, y * W + Math.max(0, Math.floor(g.x / RG) - 2), y * W + Math.min(W, Math.ceil((g.x + g.w) / RG) + 2));
+  const g = sh.tag = cornerText('goc', base, W, H, lay.w, sh.h, lay.flip), wipe = (g) => { for (let y = Math.max(0, Math.floor(g.y / RG) - 2); y < Math.min(H, Math.ceil((g.y + g.h) / RG) + 2); y++) base.fill(0, y * W + Math.max(0, Math.floor(g.x / RG) - 2), y * W + Math.min(W, Math.ceil((g.x + g.w) / RG) + 2)); };     // chữ góc giữ chỗ trước, các chữ khác điền vào chỗ còn trống
+  if (g) wipe(g);
   for (const k of ks) {
     const code = lay.orders[k].code, mine = new Map(); if (!code) continue; pins.forEach((s, i) => { if (sh.items[i].order === k) mine.has(at[i]) ? mine.get(at[i]).push(s) : mine.set(at[i], [s]); });     // hình của đơn nằm ở mấy cụm thì ghi bấy nhiêu chỗ
     [...mine].sort((a, b) => b[1].length - a[1].length).forEach(([z, s], j) => {
@@ -136,4 +135,5 @@ function markSheet(lay, sh, G, total, name) {
       if (q) sh.labels.push({ ...q, order: k }); else if (!sh.miss.includes(shortCode(code))) sh.miss.push(shortCode(code));
     });
   }
+  if (!name) return; sh.labels.forEach(wipe); const mid = g ? [g.x + g.w / 2, g.y + g.h / 2] : [lay.w / 2, sh.h / 2], put = (z, r) => placeText(name, i => base[i], W, H, mid, z, undefined, r), Z = [10, 8.5, 7, 6, 5, 4]; sh.tam = put(Z, [0]) || put([...Z, 3], [0, 90]);     // số tấm điền sau cùng, ưu tiên nằm ngang
 }
